@@ -147,6 +147,7 @@ const findDuplicateCandidates = (candidate: any, existingRiders: any[], currentI
   const candidateGender = normalizeGender(candidate.gender || candidate.geschlecht || "");
 
   return existingRiders
+    .filter((rider) => !rider?.deletedAt)
     .filter((rider) => !currentId || String(rider.id || "") !== String(currentId))
     .map((rider) => {
       const similarity = nameSimilarity(candidateName, rider.name);
@@ -302,45 +303,36 @@ export default function RiderForm({
     setNameSuggestions([]);
   };
 
-  const saveRider = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const buildCurrentRider = () => ({
+    name: name.trim(),
+    plate: plate.trim(),
+    birthYear: Number(birthYear),
+    jahrgang: Number(birthYear),
+    gender,
+    geschlecht: gender,
+    club: club.trim(),
+    cruiser,
+    isCruiser: cruiser,
+    eventId: masterMode ? "master" : currentEventId || "legacy",
+  });
 
+  const validateCurrentRider = () => {
     if (!name.trim() || !plate.trim()) {
       alert("Bitte mindestens Name und Plate erfassen.");
-      return;
+      return false;
     }
-
     if (!birthYear || !gender) {
       alert(
         "Bitte Jahrgang und Geschlecht erfassen, damit die Kategorie automatisch berechnet werden kann.",
       );
-      return;
+      return false;
     }
+    return true;
+  };
 
-    const rider = {
-      name: name.trim(),
-      plate: plate.trim(),
-      birthYear: Number(birthYear),
-      jahrgang: Number(birthYear),
-      gender,
-      geschlecht: gender,
-      club: club.trim(),
-      cruiser,
-      isCruiser: cruiser,
-      eventId: masterMode ? "master" : currentEventId || "legacy",
-    };
-
-    if (!editId && !allowDuplicateSave) {
-      const existingRiders = await db.table("riders").toArray();
-      const duplicates = findDuplicateCandidates(rider, existingRiders);
-      if (duplicates.length > 0) {
-        setDuplicateWarning(duplicates);
-        setImportMessage(
-          "Mögliche doppelte Teilnehmer gefunden. Bitte prüfen und unten entscheiden.",
-        );
-        return;
-      }
-    }
+  const persistCurrentRider = async () => {
+    if (!validateCurrentRider()) return;
+    const rider = buildCurrentRider();
 
     if (editId) {
       await db.table("riders").update(editId, rider);
@@ -356,6 +348,27 @@ export default function RiderForm({
 
     resetForm();
     await onChange();
+  };
+
+  const saveRider = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!validateCurrentRider()) return;
+
+    const rider = buildCurrentRider();
+
+    if (!editId && !allowDuplicateSave) {
+      const existingRiders = await db.table("riders").toArray();
+      const duplicates = findDuplicateCandidates(rider, existingRiders);
+      if (duplicates.length > 0) {
+        setDuplicateWarning(duplicates);
+        setImportMessage(
+          "Mögliche doppelte Teilnehmer gefunden. Bitte prüfen und unten entscheiden.",
+        );
+        return;
+      }
+    }
+
+    await persistCurrentRider();
   };
 
   const cancelEdit = () => {
@@ -680,7 +693,10 @@ export default function RiderForm({
           <strong>Mögliche doppelte Teilnehmer gefunden</strong>
           <div style={{ marginTop: 8, display: "grid", gap: 8 }}>
             {duplicateWarning.map((duplicate) => (
-              <div key={`${duplicate.id || duplicate.name}-${duplicate.score}`}>
+              <div
+                key={`${duplicate.id || duplicate.name}-${duplicate.score}`}
+                style={{ padding: 8, borderRadius: 8 }}
+              >
                 #{duplicate.plate || "-"} {duplicate.name} · {duplicate.birthYear || "-"} | {duplicate.gender || "-"}
                 {duplicate.club ? ` · ${duplicate.club}` : ""}
                 <br />
@@ -690,18 +706,16 @@ export default function RiderForm({
               </div>
             ))}
           </div>
-          <div style={{ marginTop: 12, display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700 }}>
-              <input
-                type="checkbox"
-                checked={allowDuplicateSave}
-                onChange={(event) => setAllowDuplicateSave(event.target.checked)}
-                style={{ width: 20, height: 20 }}
-              />
-              Diesen Teilnehmer trotzdem erfassen
-            </label>
+          <div style={{ marginTop: 12, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={() => void persistCurrentRider()}
+              style={buttonStyle}
+            >
+              Trotzdem neu erfassen
+            </button>
             <button type="button" onClick={resetForm} style={secondaryButtonStyle}>
-              Diesen Teilnehmer überspringen
+              Abbrechen / ignorieren
             </button>
           </div>
         </div>
