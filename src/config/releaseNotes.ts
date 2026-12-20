@@ -8,6 +8,19 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.13.0",
+    date: "2026-12-20",
+    title: "Neues iPad-Design (Testumgebung)",
+    items: [
+      "Zieleinlauf mit grossen Fahrer-Kacheln, fixen Positionen, Rückgängig und DNF/DNS/DSQ-Tasten",
+      "Bestätigungsfenster mit grossen Zeilen, Pfeilen und Status-Tasten",
+      "Race-Ansicht mit Ablaufleiste, nächstem Schritt, Jetzt/Ans-Gate-Leiste und Fortschritt",
+      "PDF-Exporte und Reparatur/Reset in eigenen Menüs",
+      "Zuschaueransicht: Suche und Kategorie-Reiter fix oben",
+      "Funktionen und Rennlogik unverändert gegenüber v1.12.4",
+    ],
+  },
+  {
     version: "v1.12.2",
     title: "Live-Ansicht für Handy-Hochformat optimiert",
     date: "2026-08-21",

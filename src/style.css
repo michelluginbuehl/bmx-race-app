@@ -67,9 +67,8 @@ input:focus, select:focus, textarea:focus {
 
 /* iPadOS-inspired compact app header. The existing BMX banner/logo asset is preserved. */
 .bmx-ios-header {
-  position: sticky;
-  top: 0;
-  z-index: 80;
+  position: relative;
+  z-index: 25;
   width: 100%;
   min-height: 76px;
   margin: 0 0 14px;
@@ -158,6 +157,11 @@ body > #root > div {
 #root details {
   border-radius: 16px !important;
   overflow: clip;
+}
+
+#root details.bmx-menu {
+  overflow: visible !important;
+  border-radius: 12px !important;
 }
 
 #root summary {

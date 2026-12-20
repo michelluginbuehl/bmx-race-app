@@ -4882,10 +4882,10 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
   const sideRaceNavigationStyle: React.CSSProperties = {
     position: "fixed",
     right: 14,
-    top: 10,
+    bottom: 18,
     zIndex: 30,
     display: "flex",
-    flexDirection: "column",
+    flexDirection: "column-reverse",
     alignItems: "stretch",
     gap: 10,
     width: 118,
@@ -8103,46 +8103,50 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
         </div>
 
         {publicLiveRace && (
-          <div style={{ ...publicLiveBasePanelStyle, marginBottom: publicLiveMobile ? 10 : 18 }}>
-            <div style={{ display: "grid", gridTemplateColumns: publicLiveMobile ? "1fr" : publicLiveNarrow ? "minmax(200px, 1fr) 180px" : "minmax(220px, 1fr) 220px 150px", gap: publicLiveMobile ? 8 : 12, alignItems: "end" }}>
-              <div>
-                <label style={labelStyle}>Fahrer suchen</label>
+          <div style={{ ...publicLiveBasePanelStyle, marginBottom: publicLiveMobile ? 10 : 18, position: "sticky", top: 0, zIndex: 15, background: "#101828", color: "#fff", border: "none" }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: publicLiveMobile ? "wrap" : "nowrap" }}>
+              <label style={{ flex: "1 1 220px", display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 700, color: "#d0d5dd" }}>
+                Fahrer oder Startnummer suchen
                 <input
+                  type="search"
                   value={publicLiveSearch}
                   onChange={(event) => setPublicLiveSearch(event.target.value)}
-                  placeholder="Name oder Startnummer, z. B. 247"
-                  style={{ ...inputStyle, minHeight: publicLiveMobile ? 46 : publicLiveTvMode ? 56 : 44, fontSize: publicLiveMobile ? 16 : publicLiveTvMode ? 22 : 16 }}
+                  placeholder="z. B. Meier oder 247"
+                  style={{ ...inputStyle, minHeight: 46, fontSize: 16, border: "none", borderRadius: 12 }}
                 />
-              </div>
-              <div>
-                <label style={labelStyle}>Kategorie</label>
-                <select
-                  value={publicLiveCategoryFilter}
-                  onChange={(event) => setPublicLiveCategoryFilter(event.target.value)}
-                  style={{ ...inputStyle, minHeight: publicLiveMobile ? 44 : publicLiveTvMode ? 56 : 44, fontSize: publicLiveMobile ? 15 : publicLiveTvMode ? 20 : 15 }}
-                >
-                  {publicLiveCategoryOptions.map((category) => (
-                    <option key={category} value={category}>{category === "all" ? "Alle Kategorien" : category}</option>
-                  ))}
-                </select>
-              </div>
+              </label>
               <button
                 type="button"
                 onClick={() => setPublicLiveMyRiderQuery(publicLiveSearch.trim())}
                 disabled={!publicLiveSearch.trim()}
-                style={{ ...(!publicLiveSearch.trim() ? compactDisabledButtonStyle : compactPrimaryButtonStyle), minHeight: publicLiveMobile ? 46 : undefined, gridColumn: publicLiveNarrow && !publicLiveMobile ? "1 / -1" : undefined }}
+                style={{ minHeight: 46, padding: "0 16px", borderRadius: 12, border: "none", fontWeight: 800, fontSize: 15, background: publicLiveSearch.trim() ? "#f79009" : "#344054", color: publicLiveSearch.trim() ? "#101828" : "#98a2b3", cursor: publicLiveSearch.trim() ? "pointer" : "default", flex: publicLiveMobile ? "1 1 100%" : "0 0 auto", whiteSpace: "nowrap" }}
               >
-                Mein Fahrer
+                ★ Als „Mein Fahrer“ merken
               </button>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: publicLiveMobile ? "92px 1fr" : publicLiveTvMode ? "190px 1fr" : "150px 1fr", gap: publicLiveMobile ? 10 : 14, marginTop: publicLiveMobile ? 10 : 14, alignItems: "center" }}>
-              <div style={{ textAlign: "center" }}>
-                {publicLiveQrImageSrc && <img src={publicLiveQrImageSrc} alt="QR-Code zur Live-Ansicht" style={{ width: publicLiveMobile ? 84 : publicLiveTvMode ? 170 : 120, height: publicLiveMobile ? 84 : publicLiveTvMode ? 170 : 120, borderRadius: 12, border: `1px solid ${colors.cardBorder}`, background: "#fff" }} />}
-              </div>
-              <div style={{ color: colors.muted, fontWeight: 850, lineHeight: 1.35, fontSize: publicLiveMobile ? 12 : undefined }}>
-                Suche nach Startnummer oder Name zeigt die Läufe, Resultate und den nächsten Einsatz.
-              </div>
+            <div role="tablist" aria-label="Kategorie" style={{ display: "flex", gap: 8, overflowX: "auto", marginTop: 10, paddingBottom: 2, WebkitOverflowScrolling: "touch" }}>
+              {publicLiveCategoryOptions.map((category) => {
+                const selected = publicLiveCategoryFilter === category;
+                return (
+                  <button
+                    key={category}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setPublicLiveCategoryFilter(category)}
+                    style={{ flex: "0 0 auto", minHeight: 40, padding: "0 14px", borderRadius: 999, fontSize: 14, fontWeight: 700, whiteSpace: "nowrap", cursor: "pointer", border: selected ? "none" : "1px solid #475467", background: selected ? "#2563eb" : "transparent", color: "#fff" }}
+                  >
+                    {category === "all" ? "Alle" : category}
+                  </button>
+                );
+              })}
             </div>
+            {!publicLiveMobile && publicLiveQrImageSrc && (
+              <div style={{ display: "flex", gap: 14, alignItems: "center", marginTop: 12 }}>
+                <img src={publicLiveQrImageSrc} alt="QR-Code zur Live-Ansicht" style={{ width: 96, height: 96, borderRadius: 12, background: "#fff" }} />
+                <div style={{ color: "#d0d5dd", fontWeight: 600, lineHeight: 1.35 }}>QR-Code scannen, um die Live-Ansicht auf dem Handy zu öffnen.</div>
+              </div>
+            )}
           </div>
         )}
 
@@ -10348,103 +10352,211 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
         {renderAppHeader()}
         {backupWarningBar}
 
-        <div style={stickyButtonBarStyle}>
-          <div
-            style={topRaceNavRowStyle}
-          >
-            <button
-              onClick={() => setViewMode("dashboard")}
-              style={{ ...compactHomeHighlightButtonStyle, ...topRaceNavButtonStyle }}
-            >
-              Home
-            </button>
-            <button
-              type="button"
-              onClick={saveOnlineFullAppState}
-              disabled={!isFirebaseSignedIn}
-              style={{ ...(!isFirebaseSignedIn ? compactDisabledButtonStyle : (hasUnsavedChanges || !lastOnlineSaveAt ? actionWarningButtonStyle : actionSaveButtonStyle)), ...topRaceNavButtonStyle }}
-              title={!isFirebaseSignedIn ? "Bitte zuerst auf der Startseite anmelden" : hasUnsavedChanges || !lastOnlineSaveAt ? "Änderungen vorhanden – online speichern" : "Aktueller Stand ist online gespeichert"}
-            >
-              Speichern
-            </button>
-            <button
-              onClick={createHeats}
-              disabled={heatsCreated || raceClosed}
-              style={
-                heatsCreated || raceClosed
-                  ? { ...compactDisabledButtonStyle, ...topRaceNavButtonStyle }
-                  : { ...compactPrimaryButtonStyle, ...topRaceNavButtonStyle }
-              }
-              title={
-                heatsCreated
-                  ? "Motos sind bereits erstellt. Für Änderungen zuerst Reset klicken."
-                  : undefined
-              }
-            >
-              Motos erstellen
-            </button>
-            <button
-              onClick={startManualResultsMode}
-              disabled={raceClosed}
-              style={raceClosed ? { ...compactDisabledButtonStyle, ...topRaceNavButtonStyle } : { ...compactPrimaryButtonStyle, ...topRaceNavButtonStyle }}
-              title="Rangliste direkt manuell aus allen Teilnehmern je Kategorie erstellen"
-            >
-              Manuelle Rangliste
-            </button>
-            <button onClick={exportHeatsStartPdf} style={{ ...compactHomeButtonStyle, ...topRaceNavButtonStyle }}>
-              Motos PDF
-            </button>
-            <button
-              onClick={createFinals}
-              disabled={!heatsCreated || finalsCreated || raceClosed}
-              style={
-                !heatsCreated || finalsCreated || raceClosed
-                  ? { ...compactDisabledButtonStyle, ...topRaceNavButtonStyle }
-                  : { ...compactPrimaryButtonStyle, ...topRaceNavButtonStyle }
-              }
-              title={
-                !heatsCreated
-                  ? "Zuerst Motos erstellen."
-                  : finalsCreated
-                    ? "Finals sind bereits erstellt. Für Änderungen zuerst Reset klicken."
-                    : undefined
-              }
-            >
-              Finals erstellen
-            </button>
-            <button
-              onClick={createMainFinalsFromSemifinals}
-              disabled={raceClosed || !Object.values(finals || {}).some((rounds: any) => isSemifinalProgram(rounds) && !rounds?.["A-Final"])}
-              style={
-                raceClosed || !Object.values(finals || {}).some((rounds: any) => isSemifinalProgram(rounds) && !rounds?.["A-Final"])
-                  ? { ...compactDisabledButtonStyle, ...topRaceNavButtonStyle }
-                  : { ...compactPrimaryButtonStyle, ...topRaceNavButtonStyle }
-              }
-              title="Nach vollständig erfassten Halbfinalresultaten D-, C-, B- und A-Finals freischalten"
-            >
-              Finals freischalten
-            </button>
-            <button onClick={exportFinalsStartPdf} style={{ ...compactHomeButtonStyle, ...topRaceNavButtonStyle }}>
-              Finals PDF
-            </button>
-            <button
-              onClick={toggleRaceClosed}
-              style={raceClosed ? { ...actionWarningButtonStyle, ...topRaceNavButtonStyle } : { ...actionSaveButtonStyle, ...topRaceNavButtonStyle }}
-            >
-              {raceClosed ? "Race wieder öffnen" : "Race abschliessen"}
-            </button>
-            <button onClick={exportFinalsPdf} style={{ ...compactPrimaryButtonStyle, ...topRaceNavButtonStyle }}>
-              Resultate PDF
-            </button>
-            <button
-              onClick={resetHeats}
-              disabled={raceClosed}
-              style={raceClosed ? { ...compactDisabledButtonStyle, ...topRaceNavButtonStyle } : { ...actionDangerButtonStyle, ...topRaceNavButtonStyle }}
-            >
-              Reset
-            </button>
-          </div>
-        </div>
+        {(() => {
+          const flowEntries = getRaceFlowEntries();
+          const completeCount = flowEntries.filter((entry) => isCompleteRaceEntry(entry.startList, entry.result)).length;
+          const activeKey = getResolvedActiveRaceEntryKey(flowEntries);
+          const activeIndex = flowEntries.findIndex((entry) => entry.key === activeKey);
+          const activeEntry = activeIndex >= 0 ? flowEntries[activeIndex] : null;
+          const gateEntry = activeIndex >= 0
+            ? flowEntries.slice(activeIndex + 1).find((entry) => !isCompleteRaceEntry(entry.startList, entry.result)) || null
+            : null;
+          const describeEntry = (entry: RaceFlowEntry | null) =>
+            entry ? (entry.type === "moto" ? `${getFinalCategoryLabel(entry.category)} · ${entry.label}` : entry.label) : "";
+          const semifinalPending = Object.values(finals || {}).some((rounds: any) => isSemifinalProgram(rounds) && !rounds?.["A-Final"]);
+          const allEntriesComplete = flowEntries.length > 0 && completeCount === flowEntries.length;
+          const motoEntries = flowEntries.filter((entry) => entry.type === "moto");
+          const allMotosComplete = motoEntries.length > 0 && motoEntries.every((entry) => isCompleteRaceEntry(entry.startList, entry.result));
+
+          const nextStep: { label: string; onClick: () => void; disabled?: boolean } = raceClosed
+            ? { label: "Resultate PDF", onClick: () => void exportFinalsPdf() }
+            : !heatsCreated
+              ? { label: "Motos erstellen", onClick: () => void createHeats() }
+              : !finalsCreated
+                ? { label: "Finals erstellen", onClick: () => void createFinals(), disabled: !allMotosComplete }
+                : semifinalPending
+                  ? { label: "Finals freischalten", onClick: () => void createMainFinalsFromSemifinals() }
+                  : { label: "Race abschliessen", onClick: () => void toggleRaceClosed(), disabled: !allEntriesComplete };
+
+          const steps = [
+            { label: "Teilnehmer", done: riders.length > 0, current: riders.length === 0 },
+            { label: "Motos", done: finalsCreated, current: riders.length > 0 && !finalsCreated },
+            { label: "Finals", done: raceClosed, current: finalsCreated && !raceClosed },
+            { label: "Abschluss", done: raceClosed, current: false },
+          ];
+
+          const closeMenu = (event: React.MouseEvent<HTMLElement>) => {
+            const details = (event.currentTarget as HTMLElement).closest("details");
+            if (details) details.open = false;
+          };
+          const menuItemStyle: React.CSSProperties = {
+            display: "block",
+            width: "100%",
+            minHeight: 48,
+            padding: "0 16px",
+            border: "none",
+            background: "transparent",
+            textAlign: "left",
+            fontSize: 15,
+            fontWeight: 600,
+            color: "#101828",
+            borderRadius: 10,
+            cursor: "pointer",
+          };
+          const menuPanelStyle: React.CSSProperties = {
+            position: "absolute",
+            right: 0,
+            top: "calc(100% + 6px)",
+            minWidth: 240,
+            background: "#fff",
+            border: "1px solid #e4e7ec",
+            borderRadius: 14,
+            boxShadow: "0 16px 40px rgba(16,24,40,0.18)",
+            padding: 6,
+            zIndex: 40,
+          };
+          const menuSummaryStyle: React.CSSProperties = {
+            listStyle: "none",
+            minHeight: 48,
+            padding: "0 16px",
+            display: "flex",
+            alignItems: "center",
+            borderRadius: 12,
+            border: "1px solid #d0d5dd",
+            background: "#fff",
+            fontWeight: 700,
+            fontSize: 15,
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+            boxSizing: "border-box",
+          };
+          const barButtonStyle: React.CSSProperties = {
+            minHeight: 48,
+            padding: "0 16px",
+            borderRadius: 12,
+            border: "1px solid #d0d5dd",
+            background: "#fff",
+            color: "#101828",
+            fontWeight: 700,
+            fontSize: 15,
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+          };
+          const saveNeeded = hasUnsavedChanges || !lastOnlineSaveAt;
+
+          return (
+            <div style={{ position: "sticky", top: 0, zIndex: 20, marginBottom: 18, borderRadius: "0 0 18px 18px", overflow: "visible", boxShadow: "0 8px 20px rgba(16,24,40,0.12)" }}>
+              <div style={{ background: "rgba(255,255,255,0.97)", backdropFilter: "blur(8px)", padding: 10, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, borderBottom: "1px solid #e4e7ec" }}>
+                <button type="button" onClick={() => setViewMode("dashboard")} style={barButtonStyle}>Home</button>
+                <button
+                  type="button"
+                  onClick={saveOnlineFullAppState}
+                  disabled={!isFirebaseSignedIn}
+                  title={!isFirebaseSignedIn ? "Bitte zuerst auf der Startseite anmelden" : saveNeeded ? "Änderungen vorhanden – online speichern" : "Aktueller Stand ist online gespeichert"}
+                  style={{ ...barButtonStyle, display: "inline-flex", alignItems: "center", gap: 8, opacity: isFirebaseSignedIn ? 1 : 0.5 }}
+                >
+                  <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: "50%", background: !isFirebaseSignedIn ? "#98a2b3" : saveNeeded ? "#f79009" : "#12b76a" }} />
+                  {saveNeeded ? "Speichern" : "Gespeichert"}
+                </button>
+                <nav aria-label="Rennablauf" style={{ flex: "1 1 320px", display: "flex", justifyContent: "center", gap: 6, flexWrap: "wrap" }}>
+                  {steps.map((step, index) => (
+                    <span
+                      key={step.label}
+                      aria-current={step.current ? "step" : undefined}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        minHeight: 36,
+                        padding: "0 14px",
+                        borderRadius: 999,
+                        fontWeight: step.current ? 800 : 600,
+                        fontSize: 13,
+                        background: step.current ? "#2563eb" : step.done ? "#ecfdf3" : "#f2f4f7",
+                        color: step.current ? "#fff" : step.done ? "#067647" : "#475467",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {step.done ? "✓ " : `${index + 1} `}{step.label}
+                      {step.label === "Motos" && heatsCreated && !finalsCreated ? ` · ${completeCount}/${flowEntries.length}` : ""}
+                    </span>
+                  ))}
+                </nav>
+                <button
+                  type="button"
+                  onClick={nextStep.onClick}
+                  disabled={nextStep.disabled}
+                  title={nextStep.disabled ? "Zuerst alle Läufe erfassen. Ausnahme: über „Mehr“ trotzdem ausführen." : undefined}
+                  style={{ ...barButtonStyle, border: "none", background: nextStep.disabled ? "#eef2f6" : "#2563eb", color: nextStep.disabled ? "#667085" : "#fff", fontWeight: 800 }}
+                >
+                  {nextStep.label}
+                </button>
+                <details className="bmx-menu" style={{ position: "relative", display: "inline-block" }}>
+                  <summary style={menuSummaryStyle}>PDF ▾</summary>
+                  <div style={menuPanelStyle}>
+                    <button type="button" style={menuItemStyle} onClick={(event) => { closeMenu(event); void exportHeatsStartPdf(); }}>Motos Startliste</button>
+                    <button type="button" style={menuItemStyle} onClick={(event) => { closeMenu(event); void exportFinalsStartPdf(); }}>Finals Startliste</button>
+                    <button type="button" style={menuItemStyle} onClick={(event) => { closeMenu(event); void exportFinalsPdf(); }}>Resultate / Rangliste</button>
+                  </div>
+                </details>
+                <details className="bmx-menu" style={{ position: "relative", display: "inline-block" }}>
+                  <summary style={menuSummaryStyle}>Mehr ▾</summary>
+                  <div style={menuPanelStyle}>
+                    {!heatsCreated && !raceClosed && (
+                      <button type="button" style={menuItemStyle} onClick={(event) => { closeMenu(event); void startManualResultsMode(); }}>Manuelle Rangliste erstellen</button>
+                    )}
+                    {heatsCreated && !raceClosed && (
+                      <button type="button" style={menuItemStyle} onClick={(event) => { closeMenu(event); void startManualResultsMode(); }}>Manuelle Rangliste</button>
+                    )}
+                    {heatsCreated && !finalsCreated && !raceClosed && (
+                      <button type="button" style={menuItemStyle} onClick={(event) => { closeMenu(event); void createFinals(); }}>
+                        Finals erstellen{allMotosComplete ? "" : " (Motos noch offen)"}
+                      </button>
+                    )}
+                    {semifinalPending && !raceClosed && (
+                      <button type="button" style={menuItemStyle} onClick={(event) => { closeMenu(event); void createMainFinalsFromSemifinals(); }}>Finals aus Halbfinals freischalten</button>
+                    )}
+                    <button type="button" style={menuItemStyle} onClick={(event) => { closeMenu(event); void toggleRaceClosed(); }}>
+                      {raceClosed ? "Race wieder öffnen" : "Race abschliessen"}
+                    </button>
+                    <div style={{ height: 1, background: "#e4e7ec", margin: "6px 4px" }} />
+                    <div style={{ padding: "4px 16px", fontSize: 11, fontWeight: 800, color: "#b42318", letterSpacing: 0.4 }}>REPARATUR</div>
+                    <button
+                      type="button"
+                      disabled={raceClosed}
+                      style={{ ...menuItemStyle, color: raceClosed ? "#98a2b3" : "#b42318" }}
+                      onClick={(event) => { closeMenu(event); void resetHeats(); }}
+                    >
+                      Motos, Finals und Resultate zurücksetzen
+                    </button>
+                  </div>
+                </details>
+              </div>
+              {heatsCreated && (
+                <div style={{ background: "#101828", color: "#fff", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 18px", padding: "10px 16px", fontSize: 15, borderRadius: "0 0 18px 18px" }}>
+                  {activeEntry ? (
+                    <button
+                      type="button"
+                      onClick={() => scrollToSection(`${activeEntry.sectionId}-input`, "center")}
+                      style={{ background: "none", border: "none", color: "#fff", padding: 0, minHeight: 36, cursor: "pointer", fontSize: 15, display: "inline-flex", gap: 10, alignItems: "center" }}
+                    >
+                      <span style={{ fontWeight: 800, color: "#93c5fd" }}>JETZT</span>
+                      <span style={{ fontWeight: 700 }}>{describeEntry(activeEntry)}</span>
+                    </button>
+                  ) : (
+                    <span style={{ fontWeight: 700 }}>{finalsCreated ? "Alle Läufe erfasst – jetzt Race abschliessen." : "Alle Motos erfasst – jetzt Finals erstellen."}</span>
+                  )}
+                  {gateEntry && (
+                    <span style={{ display: "inline-flex", gap: 10, alignItems: "center" }}>
+                      <span style={{ fontWeight: 800, color: "#fdba74" }}>ANS GATE</span>
+                      <span>{describeEntry(gateEntry)}</span>
+                    </span>
+                  )}
+                  <span style={{ marginLeft: "auto", color: "#98a2b3", fontSize: 13 }}>{completeCount} von {flowEntries.length} Läufen erfasst</span>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         <div style={getRaceStatusPanelStyle(raceClosed, heatsCreated, finalsCreated)}>
           <div
@@ -10468,25 +10580,6 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
             <span style={{ ...getStatusBadgeStyle(getRaceStatus(selectedRace)), fontSize: 15, padding: "9px 14px" }}>
               Status: {getRaceStatus(selectedRace)}
             </span>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(140px, 1fr))", gap: 10, marginBottom: 16 }}>
-            <div style={raceStatusStepStyle(true, riders.length > 0)}>
-              <span>1 · Teilnehmer</span>
-              <span style={{ fontSize: 12, fontWeight: 850 }}>{riders.length} erfasst</span>
-            </div>
-            <div style={raceStatusStepStyle(!heatsCreated && !raceClosed, heatsCreated)}>
-              <span>2 · Motos</span>
-              <span style={{ fontSize: 12, fontWeight: 850 }}>{heatsCreated ? "erstellt" : "noch offen"}</span>
-            </div>
-            <div style={raceStatusStepStyle(heatsCreated && !finalsCreated && !raceClosed, finalsCreated)}>
-              <span>3 · Finals</span>
-              <span style={{ fontSize: 12, fontWeight: 850 }}>{finalsCreated ? "erstellt" : "noch offen"}</span>
-            </div>
-            <div style={raceStatusStepStyle(finalsCreated && !raceClosed, raceClosed)}>
-              <span>4 · Abschluss</span>
-              <span style={{ fontSize: 12, fontWeight: 850 }}>{raceClosed ? "gesperrt" : "offen"}</span>
-            </div>
           </div>
 
           {(!homeEventSeries.trim() || !eventLocation.trim() || !eventDate.trim()) && (
