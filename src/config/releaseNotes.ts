@@ -8,6 +8,15 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.14.5",
+    date: "2026-12-24",
+    title: "3x DNF in den Vorläufen schliesst aus (Testumgebung)",
+    items: [
+      "Wer in allen drei Vorläufen DNF hat, scheidet aus: keine Finals, kein Rang, keine Punkte",
+      "Bei 1 oder 2 DNF fährt der Fahrer weiter und erhält pro DNF 10 Rangpunkte",
+    ],
+  },
+  {
     version: "v1.14.4",
     date: "2026-12-24",
     title: "Neue DNS-Regeln für Vorläufe und Finals (Testumgebung)",

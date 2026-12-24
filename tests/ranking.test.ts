@@ -13,9 +13,15 @@ describe("preliminary DNS ranking rules", () => {
     expect(shouldIncludePreliminaryRankingRow({ 0: "DNS", 1: 1, 2: "DNS" })).toBe(false);
   });
 
+  it("excludes a rider only when all three motos are DNF", () => {
+    expect(shouldIncludePreliminaryRankingRow({ 0: "DNF", 1: "DNF", 2: "DNF" })).toBe(false);
+    expect(shouldIncludePreliminaryRankingRow({ 0: "DNF", 1: "DNF", 2: 5 })).toBe(true);
+    expect(shouldIncludePreliminaryRankingRow({ 0: "DNF", 1: "DNF" })).toBe(true);
+  });
+
   it("keeps riders with at most one DNS", () => {
     expect(shouldIncludePreliminaryRankingRow({ 0: 4, 1: "DNS", 2: "DNF" })).toBe(true);
-    expect(shouldIncludePreliminaryRankingRow({ 0: "DNF", 1: "DNF", 2: "DNF" })).toBe(true);
+    expect(shouldIncludePreliminaryRankingRow({ 0: "DNF", 1: "DNF", 2: "DNS" })).toBe(true);
     expect(shouldIncludePreliminaryRankingRow({ 0: "DNS" })).toBe(true);
   });
 

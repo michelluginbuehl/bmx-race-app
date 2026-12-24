@@ -399,7 +399,7 @@ export default function HeatInput({ heat, value = [], onSave, allowUnlimitedSele
           <b style={{ color: "#101828" }}>{selected.length} von {heat.length}</b> erfasst
         </span>
         <span style={{ fontSize: 12, color: "#667085", flex: "1 1 240px" }}>
-          DNF und DNS zählen je 10 Rangpunkte, DSQ 50. Ab 2× DNS in den Vorläufen scheidet der Fahrer aus.
+          DNF und DNS zählen je 10 Rangpunkte, DSQ 50. Ab 2× DNS oder bei 3× DNF in den Vorläufen scheidet der Fahrer aus.
         </span>
         <button
           type="button"

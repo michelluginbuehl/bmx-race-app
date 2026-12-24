@@ -9139,7 +9139,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
               <li>Die App erstellt grundsätzlich 3 Motos. Pro Laufgruppe sind maximal 8 Fahrer vorgesehen.</li>
               <li>In den Motos werden eingegebene Ränge als Rangpunkte gezählt: 1. Platz = 1 Punkt, 2. Platz = 2 Punkte usw.</li>
               <li>DNF und DNS zählen in den Motos mit 10 Punkten, DSQ mit 50 Punkten.</li>
-              <li>Wer in den Vorläufen zweimal oder öfter DNS hat, scheidet aus: keine Finals, kein Rang, keine Gesamtwertungspunkte für dieses Rennen.</li>
+              <li>Wer in den Vorläufen mindestens 2x DNS oder 3x DNF hat, scheidet aus: keine Finals, kein Rang, keine Gesamtwertungspunkte für dieses Rennen.</li>
               <li>DNF in einem Final bleibt rangiert: hinter den Fahrern im Ziel desselben Finals, aber vor dem nächsten Final (A vor B vor C vor D).</li>
               <li>DNS in einem Final ergibt den letzten Rang dieses Finals (hinter DNF) und die zugehörigen Gesamtwertungspunkte. DNS im Halbfinal ergibt den letzten Platz des Halbfinals, der Fahrer kommt in den B-Final.</li>
               <li>Ab 20 Teilnehmern gehen die besten 16 Fahrer nach den Motos in zwei Halbfinals.</li>

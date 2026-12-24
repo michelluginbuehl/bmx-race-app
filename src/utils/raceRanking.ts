@@ -1,14 +1,18 @@
 export const normalizeRaceStatus = (value: any) =>
   String(value || "").trim().toUpperCase();
 
-// Ab so vielen DNS in den drei Vorläufen fällt ein Fahrer aus der Wertung.
-const MAX_PRELIMINARY_DNS = 2;
+// Ab so vielen DNS bzw. DNF in den drei Vorläufen fällt ein Fahrer aus der Wertung.
+const EXCLUSION_DNS_COUNT = 2;
+const EXCLUSION_DNF_COUNT = 3;
 
-const isExcludedByPreliminaryDns = (runs: Record<string | number, any> = {}) =>
-  [0, 1, 2].filter((runIndex) => normalizeRaceStatus(runs?.[runIndex]) === "DNS").length >= MAX_PRELIMINARY_DNS;
+const isExcludedByPreliminaryRuns = (runs: Record<string | number, any> = {}) => {
+  const count = (status: string) =>
+    [0, 1, 2].filter((runIndex) => normalizeRaceStatus(runs?.[runIndex]) === status).length;
+  return count("DNS") >= EXCLUSION_DNS_COUNT || count("DNF") >= EXCLUSION_DNF_COUNT;
+};
 
 export const shouldIncludePreliminaryRankingRow = (runs: Record<string | number, any> = {}) =>
-  !isExcludedByPreliminaryDns(runs);
+  !isExcludedByPreliminaryRuns(runs);
 
 // Ausgeschlossene Fahrer aus den gespeicherten Moto-Resultaten (Schlüssel: Kategorie_Moto_Lauf).
 export const getExcludedRiderIds = (results: Record<string, any> = {}) => {
@@ -19,7 +23,7 @@ export const getExcludedRiderIds = (results: Record<string, any> = {}) => {
       (runsByRider[String(row.riderId)] ??= {})[runIndex] = row.status;
     });
   });
-  return new Set(Object.keys(runsByRider).filter((id) => isExcludedByPreliminaryDns(runsByRider[id])));
+  return new Set(Object.keys(runsByRider).filter((id) => isExcludedByPreliminaryRuns(runsByRider[id])));
 };
 
 const getResultStatusOrder = (status: any) => {
