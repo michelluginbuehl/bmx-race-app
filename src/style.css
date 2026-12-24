@@ -281,6 +281,115 @@ body > #root > div {
   }
 }
 
+/* Eigene Dialoge statt Browser-Pop-ups. */
+.bmx-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 24px;
+  background: #fff;
+  color: #101828;
+  box-shadow: 0 24px 60px rgba(16,24,40,.35);
+  overflow: hidden;
+}
+
+.bmx-dialog:focus { outline: none; }
+.bmx-dialog::backdrop { background: rgba(16,24,40,.6); }
+
+.bmx-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+
+.bmx-dialog-body {
+  min-height: 0;
+  padding: 24px 24px 4px;
+  overflow-y: auto;
+}
+
+.bmx-dialog-body h2 {
+  margin: 0;
+  font-size: 23px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.bmx-dialog-message {
+  margin-top: 12px;
+  color: #344054;
+  font-size: 17px;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.bmx-dialog-field {
+  display: block;
+  margin-top: 16px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.bmx-dialog-field input {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 6px;
+  padding: 10px 14px;
+  border: 1px solid #d0d5dd;
+  color: #101828;
+  font-size: 18px;
+}
+
+.bmx-dialog-missing {
+  margin-top: 12px;
+  color: #b42318;
+  font-weight: 700;
+}
+
+.bmx-dialog-actions {
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 12px;
+  padding: 20px 24px 24px;
+}
+
+.bmx-dialog-actions.is-stacked { flex-direction: column; }
+
+#root .bmx-dialog-actions button {
+  flex: 1 1 0;
+  min-height: 58px;
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  border-radius: 14px !important;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+#root .bmx-dialog-actions.is-stacked button { flex: 0 0 auto; }
+#root .bmx-dialog-actions button.is-primary { background: #2563eb; color: #fff; }
+#root .bmx-dialog-actions button.is-danger { background: #d92d20; color: #fff; }
+#root .bmx-dialog-actions button.is-neutral { background: #fff; border-color: #d0d5dd; color: #101828; }
+
+.bmx-dialog-actions small {
+  display: block;
+  margin-top: 3px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+@media (max-width: 520px) {
+  .bmx-dialog-actions { flex-direction: column; }
+  #root .bmx-dialog-actions button { flex: 0 0 auto; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;

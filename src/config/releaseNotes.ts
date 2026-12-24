@@ -8,6 +8,17 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.15.0",
+    date: "2026-12-24",
+    title: "Eigene Dialoge statt Browser-Pop-ups (Testumgebung)",
+    items: [
+      "Alle Meldungen und Fragen erscheinen als eigener Dialog mit grossen Knöpfen, die sagen, was passiert, z. B. «Online-Stand laden» und «Lokal behalten»",
+      "Löschen und Überschreiben sind rot, ein Doppeltipp beantwortet nicht gleich den nächsten Dialog",
+      "Gesamtwertung: zwei Knöpfe statt der Eingabe 1 oder 2",
+      "Fehlende Renninformationen sowie Name und Jahr eines neuen Rennens werden in einem Formular abgefragt",
+    ],
+  },
+  {
     version: "v1.14.5",
     date: "2026-12-24",
     title: "3x DNF in den Vorläufen schliesst aus (Testumgebung)",

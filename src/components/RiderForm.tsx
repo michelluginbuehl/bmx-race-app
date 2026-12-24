@@ -1,3 +1,4 @@
+import { showError, showMessage } from "../utils/dialogs";
 import React, { useEffect, useMemo, useState } from "react";
 import { db } from "../db";
 import * as XLSX from "xlsx";
@@ -318,11 +319,11 @@ export default function RiderForm({
 
   const validateCurrentRider = () => {
     if (!name.trim() || !plate.trim()) {
-      alert("Bitte mindestens Name und Plate erfassen.");
+      void showMessage("Bitte mindestens Name und Plate erfassen.");
       return false;
     }
     if (!birthYear || !gender) {
-      alert(
+      void showMessage(
         "Bitte Jahrgang und Geschlecht erfassen, damit die Kategorie automatisch berechnet werden kann.",
       );
       return false;
@@ -479,7 +480,7 @@ export default function RiderForm({
         `Import-Vorschau geladen: ${validRows.length} gültige Teilnehmer, ${validRows.filter((row) => row.duplicates.length > 0).length} mögliche Duplikate.`,
       );
     } catch (error: any) {
-      alert(
+      void showError(
         `Excel-Import fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`,
       );
     }

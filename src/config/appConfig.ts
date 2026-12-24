@@ -1,6 +1,6 @@
-export const APP_VERSION = "v1.14.5";
+export const APP_VERSION = "v1.15.0";
 export const APP_NAME = "BMX Race Manager";
-export const APP_CHANGE_NOTE = "3x DNF in den Vorläufen schliesst aus";
+export const APP_CHANGE_NOTE = "Eigene Dialoge statt Browser-Pop-ups";
 
 export const DATA_SCHEMA_VERSION = 8;
 export const BACKUP_VERSION = 2;

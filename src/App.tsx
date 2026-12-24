@@ -14,6 +14,7 @@ import { createOnlineBackup, deactivatePublicLiveRace, deleteOnlineBackup, getOn
 import { AUTO_SAVE_INTERVAL_MS, AUTO_SAVE_STATE_INTERVAL_MS, backupContainsEvent, getSaveStateFingerprint, mergeEventFromBackup, type SaveStateDetails } from "./utils/saveStates";
 import { clearStartScreenSkip, environmentEntryUrl, reloadWithoutStartScreen, shouldSkipStartScreen } from "./utils/startScreen";
 import { FirebaseSessionRejectedError, getValidFirebaseAuthSession, refreshFirebaseAuthSession, signInWithFirebaseEmailPassword, signOutFirebaseAuth, type FirebaseAuthSession } from "./utils/onlineAuth";
+import { askChoice, askConfirm, askFields, isDialogOpen, showError, showMessage, type DialogField } from "./utils/dialogs";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
@@ -819,19 +820,29 @@ export default function App() {
     });
   };
 
-  const createManagedEvent = (type?: "series" | "single") => {
+  const createManagedEvent = async (type?: "series" | "single") => {
     let selectedType = type;
     if (!selectedType) {
-      const choice = window.prompt('Was möchtest du erstellen?\n\n1 = Einzelrennen\n2 = Rennserie', '2');
+      const choice = await askChoice({
+        title: "Was möchtest du erstellen?",
+        options: [{ value: "series", label: "Rennserie" }, { value: "single", label: "Einzelrennen" }],
+      });
       if (!choice) return;
-      selectedType = choice.trim() === '1' ? 'single' : 'series';
+      selectedType = choice === "single" ? "single" : "series";
     }
 
     const defaultName = selectedType === "single" ? "Einzelrennen" : "Neue Rennserie";
-    const name = window.prompt(selectedType === "single" ? "Name des Einzelrennens" : "Name der Rennserie", defaultName);
-    if (!name) return;
-    const yearValue = window.prompt("Jahr", String(new Date().getFullYear()));
-    const year = Math.max(2000, Math.min(2100, Number(yearValue) || new Date().getFullYear()));
+    const input = await askFields({
+      title: selectedType === "single" ? "Neues Einzelrennen" : "Neue Rennserie",
+      fields: [
+        { name: "name", label: selectedType === "single" ? "Name des Einzelrennens" : "Name der Rennserie", value: defaultName },
+        { name: "year", label: "Jahr", value: String(new Date().getFullYear()), type: "number", min: 2000, max: 2100 },
+      ],
+      confirmLabel: selectedType === "single" ? "Einzelrennen erstellen" : "Rennserie erstellen",
+    });
+    if (!input) return;
+    const { name } = input;
+    const year = Math.max(2000, Math.min(2100, Number(input.year) || new Date().getFullYear()));
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const nextEvent: ManagedEvent = { id, type: selectedType, name: name.trim(), year, createdAt, updatedAt: createdAt, dataVersion: DATA_SCHEMA_VERSION };
@@ -872,14 +883,18 @@ export default function App() {
       saveManagedEvents([...managedEvents, nextEvent]);
       await openManagedEvent(nextEvent);
     } catch (error: any) {
-      window.alert(`Testrennen konnte nicht erstellt werden: ${error?.message || "Unbekannter Fehler"}`);
+      void showError(`Testrennen konnte nicht erstellt werden: ${error?.message || "Unbekannter Fehler"}`);
     } finally {
       setDummyRaceCreating(false);
     }
   };
 
-  const renameManagedEvent = (event: ManagedEvent) => {
-    const nextName = window.prompt("Name bearbeiten", event.name || "");
+  const renameManagedEvent = async (event: ManagedEvent) => {
+    const nextName = (await askFields({
+      title: "Name bearbeiten",
+      fields: [{ name: "name", label: "Name", value: event.name || "" }],
+      confirmLabel: "Name speichern",
+    }))?.name;
     if (!nextName || !nextName.trim()) return;
     const nextEvents = managedEvents.map((item) =>
       item.id === event.id ? { ...item, name: nextName.trim(), updatedAt: new Date().toISOString() } : item,
@@ -889,11 +904,11 @@ export default function App() {
     if (currentEventId === event.id) setHomeEventSeries(nextName.trim());
   };
 
-  const toggleManagedEventArchive = (event: ManagedEvent, archived: boolean) => {
-    const message = archived
-      ? `${event.name} archivieren? Das Rennen bleibt erhalten und wird auf der Startseite eingeklappt.`
-      : `${event.name} wieder aktiv anzeigen?`;
-    if (!window.confirm(message)) return;
+  const toggleManagedEventArchive = async (event: ManagedEvent, archived: boolean) => {
+    const confirmed = await askConfirm(archived
+      ? { title: `${event.name} archivieren?`, message: "Das Rennen bleibt erhalten und wird auf der Startseite eingeklappt.", confirmLabel: "Archivieren" }
+      : { title: `${event.name} wieder aktiv anzeigen?`, confirmLabel: "Aktiv anzeigen" });
+    if (!confirmed) return;
     const nextEvents = managedEvents.map((item) =>
       item.id === event.id
         ? { ...item, archived, archivedAt: archived ? new Date().toISOString() : "", updatedAt: new Date().toISOString() }
@@ -905,9 +920,12 @@ export default function App() {
   const deleteManagedEvent = async (event: ManagedEvent) => {
     const eventName = getEventDisplayName(event);
     if (
-      !window.confirm(
-        `${eventName} wirklich löschen?\n\nDas Rennen / die Rennserie wird von der Startseite entfernt. Alle zugehörigen Teilnehmer-Zuordnungen, Motos, Finals, Resultate und Einstellungen dieses Eintrags werden gelöscht.\n\nVor dem Löschen wird automatisch ein komplettes Backup erstellt.`,
-      )
+      !(await askConfirm({
+        title: `${eventName} wirklich löschen?`,
+        message: "Das Rennen / die Rennserie wird von der Startseite entfernt. Alle zugehörigen Teilnehmer-Zuordnungen, Motos, Finals, Resultate und Einstellungen dieses Eintrags werden gelöscht.\n\nVor dem Löschen wird automatisch ein komplettes Backup erstellt.",
+        confirmLabel: "Endgültig löschen",
+        danger: true,
+      }))
     )
       return;
 
@@ -929,7 +947,7 @@ export default function App() {
     try {
       await createSafetySaveState(`Sicherheitsbackup vor Löschen von ${eventName}`);
     } catch (error: any) {
-      if (!window.confirm(`Das automatische Backup konnte nicht erstellt werden. Trotzdem löschen?\n\nFehler: ${error?.message || "Unbekannter Fehler"}`)) return;
+      if (!(await askConfirm({ title: "Ohne Backup löschen?", message: `Das automatische Backup konnte nicht erstellt werden.\n\nFehler: ${error?.message || "Unbekannter Fehler"}`, confirmLabel: "Ohne Backup löschen", danger: true }))) return;
     }
 
     saveManagedEvents(nextEvents);
@@ -959,7 +977,7 @@ export default function App() {
         if (key.startsWith(eventKeyPrefix)) appStorage.removeItem(key);
       });
     } catch (error: any) {
-      window.alert(`Rennen wurde aus der Startliste entfernt, aber beim Bereinigen der lokalen Daten ist ein Fehler aufgetreten: ${error?.message || "Unbekannter Fehler"}`);
+      void showError(`Rennen wurde aus der Startliste entfernt, aber beim Bereinigen der lokalen Daten ist ein Fehler aufgetreten: ${error?.message || "Unbekannter Fehler"}`);
     }
 
     if (deletedEventWasOpen) {
@@ -1217,7 +1235,7 @@ export default function App() {
   };
 
   const repairDataIntegrity = async () => {
-    if (!window.confirm("Daten automatisch reparieren? Vorher wird ein vollständiges Backup erstellt.")) return;
+    if (!(await askConfirm({ title: "Daten automatisch reparieren?", message: "Vorher wird ein vollständiges Backup erstellt.", confirmLabel: "Daten reparieren" }))) return;
     await createSafetySaveState("Sicherheitsbackup vor Datenreparatur");
     try {
       const events = getRawManagedEvents();
@@ -1255,7 +1273,7 @@ export default function App() {
       await loadAllRiders();
       await runDataIntegrityCheck();
     } catch (error: any) {
-      alert(`Datenreparatur fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
+      void showError(`Datenreparatur fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
     }
   };
 
@@ -1280,7 +1298,7 @@ export default function App() {
       setBackupMessage(`Event exportiert: ${fileName}`);
       addChangeLog(`Event exportiert: ${event.name}`);
     } catch (error: any) {
-      alert(`Event-Export fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
+      void showError(`Event-Export fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
     }
   };
 
@@ -1384,9 +1402,9 @@ export default function App() {
     const name = participant?.name || "diesen Teilnehmer";
     const eventCount = Array.isArray(participant?.events) ? participant.events.length : 0;
     const message = eventCount > 0
-      ? `${name} endgültig löschen? Der Teilnehmer wird aus der Hauptdatenbank und aus ${eventCount} Rennen/Rennserien entfernt. Bereits gespeicherte Motos und Resultate bleiben als historische Renndaten erhalten.`
-      : `${name} endgültig löschen? Der Teilnehmer wird sofort aus der Hauptdatenbank entfernt.`;
-    if (!window.confirm(message)) return;
+      ? `Der Teilnehmer wird aus der Hauptdatenbank und aus ${eventCount} Rennen/Rennserien entfernt. Bereits gespeicherte Motos und Resultate bleiben als historische Renndaten erhalten.`
+      : "Der Teilnehmer wird sofort aus der Hauptdatenbank entfernt.";
+    if (!(await askConfirm({ title: `${name} endgültig löschen?`, message, confirmLabel: "Endgültig löschen", danger: true }))) return;
 
     await createSafetySaveState("Sicherheitsbackup vor Teilnehmer-Löschen");
 
@@ -1474,17 +1492,16 @@ export default function App() {
   const deleteAllMasterParticipants = async () => {
     const all = (await db.table("riders").toArray()).map(normalizeRider);
     if (all.length === 0) {
-      window.alert("Es sind keine Teilnehmerdaten vorhanden.");
+      void showMessage("Es sind keine Teilnehmerdaten vorhanden.");
       return;
     }
     if (
-      !window.confirm(
-        `Alle Teilnehmer endgültig löschen?
-
-Es werden ${all.length} Teilnehmerdatensätze aus Hauptdatenbank und Rennen/Rennserien gelöscht. Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten werden ebenfalls entfernt, damit beim späteren Import/Hinzufügen keine alten Teilnehmer mehr als vorhanden erkannt werden.
-
-Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
-      )
+      !(await askConfirm({
+        title: "Alle Teilnehmer endgültig löschen?",
+        message: `Es werden ${all.length} Teilnehmerdatensätze aus Hauptdatenbank und Rennen/Rennserien gelöscht. Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten werden ebenfalls entfernt, damit beim späteren Import/Hinzufügen keine alten Teilnehmer mehr als vorhanden erkannt werden.\n\nVorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
+        confirmLabel: "Alle Teilnehmer löschen",
+        danger: true,
+      }))
     ) return;
 
     await createSafetySaveState("Sicherheitsbackup vor vollständiger Teilnehmer-Löschung");
@@ -1585,7 +1602,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
 
   const addMasterParticipantToCurrentEvent = async (participant: any, addToSelectedRace = false) => {
     if (!currentEventId) {
-      window.alert("Bitte zuerst ein Rennen oder eine Rennserie öffnen.");
+      void showMessage("Bitte zuerst ein Rennen oder eine Rennserie öffnen.");
       return;
     }
     const current = (await db.table("riders").toArray()).map(normalizeRider).filter(belongsToCurrentEvent);
@@ -1594,7 +1611,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
     const stableId = String(participant.masterId || source.participantId || source.masterId || source.id || crypto.randomUUID());
     const alreadyExists = current.some((rider: any) => getMasterParticipantKey(rider) === key || String(rider.participantId || rider.masterId || "") === stableId);
     if (alreadyExists) {
-      window.alert("Dieser Teilnehmer ist in diesem Rennen / dieser Rennserie bereits vorhanden.");
+      void showMessage("Dieser Teilnehmer ist in diesem Rennen / dieser Rennserie bereits vorhanden.");
       return;
     }
     const newId = crypto.randomUUID();
@@ -2002,7 +2019,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
     const suggestions = getMasterParticipantSuggestions();
     const selected = suggestions.filter((participant: any) => selectedMasterParticipantKeys.includes(participant.key));
     if (selected.length === 0) {
-      window.alert("Bitte zuerst Teilnehmer auswählen.");
+      void showMessage("Bitte zuerst Teilnehmer auswählen.");
       return;
     }
     for (const participant of selected) {
@@ -2021,7 +2038,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
   const addVisibleMasterParticipantCategoryToCurrentRace = async (category: string) => {
     const items = getMasterParticipantSuggestions().filter((participant: any) => getEventParticipantSuggestionCategory(participant) === category);
     if (items.length === 0) return;
-    if (!window.confirm(`${items.length} Teilnehmer aus "${category}" zu ${selectedRace} hinzufügen?`)) return;
+    if (!(await askConfirm({ title: `${items.length} Teilnehmer zu ${selectedRace} hinzufügen?`, message: `Kategorie: ${category}`, confirmLabel: "Hinzufügen" }))) return;
     for (const participant of items) {
       await addMasterParticipantToCurrentEvent(participant, true);
     }
@@ -2030,7 +2047,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
 
   const startEventParticipantCreate = async () => {
     if (Object.keys(heats || {}).length > 0) {
-      window.alert("Motos sind bereits erstellt. Neue Teilnehmer bitte über Notfall / Reparatur → Teilnehmer nachträglich hinzufügen ergänzen, damit bestehende Gates geschützt bleiben.");
+      void showMessage("Motos sind bereits erstellt. Neue Teilnehmer bitte über Notfall / Reparatur → Teilnehmer nachträglich hinzufügen ergänzen, damit bestehende Gates geschützt bleiben.");
       return;
     }
     const allRows = (await db.table("riders").toArray()).map(normalizeRider).filter((r: any) => !r.deletedAt).filter(belongsToCurrentEvent);
@@ -2364,7 +2381,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
   const exportMasterParticipantsExcel = () => {
     const groups = getMasterParticipantGroups();
     if (groups.length === 0) {
-      window.alert("Es sind keine aktiven Teilnehmer zum Exportieren vorhanden.");
+      void showMessage("Es sind keine aktiven Teilnehmer zum Exportieren vorhanden.");
       return;
     }
 
@@ -2433,7 +2450,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
       );
 
       if (importRows.length === 0) {
-        window.alert("Im Excel wurden keine Teilnehmerdaten gefunden.");
+        void showMessage("Im Excel wurden keine Teilnehmerdaten gefunden.");
         return;
       }
 
@@ -2486,7 +2503,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
 
       const updateCount = preparedRows.filter((entry) => entry.existingRows.length > 0).length;
       const newCount = preparedRows.length - updateCount;
-      if (!window.confirm(`Teilnehmer aus Excel importieren?\n\nDatei: ${file.name}\nAktualisieren: ${updateCount}\nNeu anlegen: ${newCount}\n\nBestehende Resultate werden nicht überschrieben. Stammdaten werden über die Teilnehmer-ID synchronisiert.`)) return;
+      if (!(await askConfirm({ title: "Teilnehmer aus Excel importieren?", message: `Datei: ${file.name}\nAktualisieren: ${updateCount}\nNeu anlegen: ${newCount}\n\nBestehende Resultate werden nicht überschrieben. Stammdaten werden über die Teilnehmer-ID synchronisiert.`, confirmLabel: "Importieren" }))) return;
 
       await createSafetySaveState("Sicherheitsbackup vor Teilnehmer-Excel-Import");
 
@@ -2528,7 +2545,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
       setBackupMessage(`Teilnehmer-Excel importiert: ${updated} aktualisiert, ${created} neu angelegt.`);
       addChangeLog(`Teilnehmer-Excel importiert: ${updated} aktualisiert, ${created} neu`);
     } catch (error: any) {
-      window.alert(`Teilnehmer-Excel Import fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
+      void showError(`Teilnehmer-Excel Import fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
     }
   };
 
@@ -3093,7 +3110,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
   }, [changeLog, initialLoaded]);
 
   const deleteRider = async (id: string) => {
-    if (!window.confirm("Teilnehmer in den Papierkorb verschieben?")) return;
+    if (!(await askConfirm({ title: "Teilnehmer in den Papierkorb verschieben?", confirmLabel: "In den Papierkorb", danger: true }))) return;
     await createSafetySaveState("Sicherheitsbackup vor Teilnehmer-Papierkorb");
     await db.table("riders").update(id, { deletedAt: new Date().toISOString() });
     if (editingRider?.id === id) setEditingRider(null);
@@ -3105,11 +3122,12 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
 
   const deleteAllRiders = async () => {
     if (
-      !window.confirm(
-        `Alle Teilnehmer in diesem Rennen / dieser Rennserie endgültig löschen?
-
-Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags werden ebenfalls entfernt. Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
-      )
+      !(await askConfirm({
+        title: "Alle Teilnehmer in diesem Rennen / dieser Rennserie endgültig löschen?",
+        message: "Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags werden ebenfalls entfernt. Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.",
+        confirmLabel: "Alle Teilnehmer löschen",
+        danger: true,
+      }))
     )
       return;
     await createSafetySaveState("Sicherheitsbackup vor Teilnehmer-Löschung im Rennen");
@@ -3129,7 +3147,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
   };
 
   const deleteAllRaceAssignments = async () => {
-    if (!window.confirm(`${selectedRace}: Race-Zuordnungen wirklich löschen?`))
+    if (!(await askConfirm({ title: `${selectedRace}: Race-Zuordnungen wirklich löschen?`, message: "Motos, Finals und Resultate dieses Race werden dabei ebenfalls gelöscht.", confirmLabel: "Zuordnungen löschen", danger: true })))
       return;
     const all = (await db.table("riders").toArray()).map(normalizeRider).filter((r: any) => !r.deletedAt).filter(belongsToCurrentEvent);
     const flag = raceKeyMap[selectedRace];
@@ -3545,11 +3563,11 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
     return { missing, duplicates };
   };
 
-  const validateSelectedRaceBeforeBuild = () => {
+  const validateSelectedRaceBeforeBuild = async () => {
     const issues = getRiderValidationIssues(riders);
 
     if (issues.missing.length > 0) {
-      alert(
+      void showMessage(
         [
           "Bitte fehlende Pflichtfelder vor dem Erstellen der Läufe korrigieren.",
           `\nFehlende Pflichtfelder:\n${issues.missing.slice(0, 12).join("\n")}`,
@@ -3563,7 +3581,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
 
     const tooLargeCategories = getTooLargeRaceCategories(riders);
     if (tooLargeCategories.length > 0) {
-      alert(
+      void showMessage(
         [
           `Maximal ${MAX_RIDERS_PER_RACE_CATEGORY} Teilnehmer pro Kategorie/Laufgruppe erlaubt.`,
           "Bitte Teilnehmer reduzieren oder Kategorien anders aufteilen.",
@@ -3574,17 +3592,17 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
     }
 
     if (issues.duplicates.length > 0) {
-      return window.confirm(
-        [
-          "Warnung: Es gibt doppelte Startnummern in derselben Kategorie.",
-          "Das Rennen kann trotzdem durchgeführt werden.",
+      return askConfirm({
+        title: "Doppelte Startnummern",
+        message: [
+          "Es gibt doppelte Startnummern in derselben Kategorie. Das Rennen kann trotzdem durchgeführt werden.",
           `\nDoppelte Startnummern pro Kategorie:\n${issues.duplicates.slice(0, 12).join("\n")}`,
           issues.duplicates.length > 12 ? "\nWeitere Einträge vorhanden." : "",
-          "\nMotos trotzdem erstellen?",
         ]
           .filter(Boolean)
           .join("\n"),
-      );
+        confirmLabel: "Trotzdem fortfahren",
+      });
     }
 
     return true;
@@ -3680,55 +3698,36 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
   const openRiderInfo = (rider: any) =>
     setSelectedRiderInfo(findRiderStartInfo(rider));
 
-  const ensureRaceInformationComplete = () => {
-    let nextSeries = homeEventSeries.trim();
-    let nextLocation = eventLocation.trim();
-    let nextDate = eventDate.trim();
-
+  const ensureRaceInformationComplete = async () => {
     const missing = [
-      !nextSeries ? "Rennserie" : "",
-      !nextLocation ? "Rennort" : "",
-      !nextDate ? "Datum" : "",
-    ].filter(Boolean);
+      !homeEventSeries.trim() && { name: "series", label: "Rennserie / Rennname", value: getCurrentEvent()?.name || "" },
+      !eventLocation.trim() && { name: "location", label: "Rennort", value: "" },
+      !eventDate.trim() && { name: "date", label: "Datum", value: new Date().toISOString().slice(0, 10), type: "date" as const },
+    ].filter(Boolean) as DialogField[];
     if (!missing.length) return true;
 
-    window.alert(`Für ${selectedRace} fehlen noch folgende Renninformationen: ${missing.join(", ")}. Diese Daten werden jetzt abgefragt.`);
+    const input = await askFields({
+      title: `Renninformationen für ${selectedRace}`,
+      message: "Diese Angaben fehlen noch.",
+      fields: missing,
+      confirmLabel: "Speichern und weiter",
+    });
+    if (!input) return false;
 
-    if (!nextSeries) {
-      nextSeries = window.prompt("Rennserie / Rennname eingeben", getCurrentEvent()?.name || "")?.trim() || "";
-      if (nextSeries) setHomeEventSeries(nextSeries);
-    }
-    if (!nextLocation) {
-      nextLocation = window.prompt("Rennort eingeben", eventLocation || "")?.trim() || "";
-      if (nextLocation) setEventLocation(nextLocation);
-    }
-    if (!nextDate) {
-      nextDate = window.prompt("Datum eingeben (YYYY-MM-DD)", eventDate || new Date().toISOString().slice(0, 10))?.trim() || "";
-      if (nextDate) setEventDate(nextDate);
-    }
-
-    const stillMissing = [
-      !nextSeries ? "Rennserie" : "",
-      !nextLocation ? "Rennort" : "",
-      !nextDate ? "Datum" : "",
-    ].filter(Boolean);
-
-    if (stillMissing.length > 0) {
-      window.alert(`Manuelle Rangliste kann noch nicht gestartet werden. Es fehlt: ${stillMissing.join(", ")}.`);
-      return false;
-    }
-
+    if (input.series) setHomeEventSeries(input.series.trim());
+    if (input.location) setEventLocation(input.location.trim());
+    if (input.date) setEventDate(input.date);
     return true;
   };
 
 
   const startManualResultsMode = async () => {
-    if (!ensureRaceInformationComplete()) return;
+    if (!(await ensureRaceInformationComplete())) return;
     if (raceClosed) {
-      alert("Dieses Race ist abgeschlossen. Für Änderungen Race zuerst wieder öffnen.");
+      void showMessage("Dieses Race ist abgeschlossen. Für Änderungen Race zuerst wieder öffnen.");
       return;
     }
-    if (!validateSelectedRaceBeforeBuild()) return;
+    if (!(await validateSelectedRaceBeforeBuild())) return;
 
     const hasExistingRaceData =
       Object.keys(heats || {}).length > 0 ||
@@ -3737,16 +3736,18 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
       Object.keys(finalResults || {}).length > 0;
 
     if (hasExistingRaceData) {
-      const proceed = window.confirm(
-        "Manuelle Rangliste starten? Bestehende Motos, Finals oder Resultate dieses Race werden erst beim Speichern der manuellen Rangliste ersetzt.",
-      );
+      const proceed = await askConfirm({
+        title: "Manuelle Rangliste starten?",
+        message: "Bestehende Motos, Finals oder Resultate dieses Race werden erst beim Speichern der manuellen Rangliste ersetzt.",
+        confirmLabel: "Rangliste starten",
+      });
       if (!proceed) return;
       await createSafetySaveState("Sicherheitsbackup vor manueller Rangliste");
     }
 
     const categories = sortCategories(Object.keys(manualRankingGroups)).filter((cat) => (manualRankingGroups[cat] || []).length > 0);
     if (categories.length === 0) {
-      window.alert("Es sind keine Teilnehmer für dieses Race ausgewählt.");
+      void showMessage("Es sind keine Teilnehmer für dieses Race ausgewählt.");
       return;
     }
 
@@ -3783,7 +3784,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
 
   const createManualResults = () => {
     if (raceClosed) {
-      alert("Dieses Race ist abgeschlossen. Für Änderungen Race zuerst wieder öffnen.");
+      void showMessage("Dieses Race ist abgeschlossen. Für Änderungen Race zuerst wieder öffnen.");
       return;
     }
 
@@ -3797,7 +3798,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
       .filter(Boolean);
 
     if (missing.length > 0) {
-      window.alert(
+      void showMessage(
         `Bitte zuerst alle Teilnehmer platzieren.\n\nNoch offen:\n${missing.join("\n")}\n\nDie Resultatliste wird erst gespeichert, wenn alle Fahrer einer Kategorie in der Rangfolge angeklickt wurden.`,
       );
       return;
@@ -3839,7 +3840,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
     });
 
     if (Object.keys(nextFinalResults).length === 0) {
-      window.alert("Bitte zuerst mindestens einen Teilnehmer für die manuelle Resultatliste auswählen.");
+      void showMessage("Bitte zuerst mindestens einen Teilnehmer für die manuelle Resultatliste auswählen.");
       return;
     }
 
@@ -3856,16 +3857,16 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
   };
 
   const createHeats = async () => {
-    if (!ensureRaceInformationComplete()) return;
+    if (!(await ensureRaceInformationComplete())) return;
     if (raceClosed) {
-      alert(
+      void showMessage(
         "Dieses Race ist abgeschlossen. Für Änderungen Race zuerst wieder öffnen.",
       );
       return;
     }
-    if (!validateSelectedRaceBeforeBuild()) return;
+    if (!(await validateSelectedRaceBeforeBuild())) return;
     if (Object.keys(heats || {}).length > 0) {
-      if (!window.confirm("Motos neu erstellen? Bestehende Motos/Resultate werden überschrieben.")) return;
+      if (!(await askConfirm({ title: "Motos neu erstellen?", message: "Bestehende Motos und Resultate werden überschrieben.", confirmLabel: "Motos neu erstellen", danger: true }))) return;
       await createSafetySaveState("Sicherheitsbackup vor Motos neu erstellen");
     }
 
@@ -3971,21 +3972,21 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
 
   const addLateParticipantToCurrentRace = async () => {
     if (raceClosed) {
-      window.alert("Dieses Race ist abgeschlossen. Für Änderungen Race zuerst wieder öffnen.");
+      void showMessage("Dieses Race ist abgeschlossen. Für Änderungen Race zuerst wieder öffnen.");
       return;
     }
     if (!Object.keys(heats || {}).length) {
-      window.alert("Bitte zuerst Motos erstellen. Danach können Teilnehmer nachträglich ergänzt werden.");
+      void showMessage("Bitte zuerst Motos erstellen. Danach können Teilnehmer nachträglich ergänzt werden.");
       return;
     }
     if (!lateAddParticipantValue) {
-      window.alert("Bitte zuerst einen Teilnehmer auswählen.");
+      void showMessage("Bitte zuerst einen Teilnehmer auswählen.");
       return;
     }
 
     const selected: any = lateAddParticipantCandidates.find((candidate: any) => candidate.value === lateAddParticipantValue);
     if (!selected) {
-      window.alert("Der ausgewählte Teilnehmer wurde nicht gefunden.");
+      void showMessage("Der ausgewählte Teilnehmer wurde nicht gefunden.");
       return;
     }
 
@@ -3996,7 +3997,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
     if (selected.source === "event") {
       rider = allRows.find((row: any) => String(row.id || "") === String(selected.rider?.id || "")) || selected.rider;
       if (!rider?.id) {
-        window.alert("Der Teilnehmer konnte im aktuellen Rennen nicht gefunden werden.");
+        void showMessage("Der Teilnehmer konnte im aktuellen Rennen nicht gefunden werden.");
         return;
       }
       await db.table("riders").update(rider.id, { [flag]: true });
@@ -4036,7 +4037,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
     const riderId = String(rider.id || "");
     const stableId = getParticipantStableId(rider);
     if (hasRiderInHeatCategory(categoryHeats, riderId, stableId)) {
-      window.alert("Dieser Teilnehmer ist in den Motos dieser Kategorie bereits vorhanden.");
+      void showMessage("Dieser Teilnehmer ist in den Motos dieser Kategorie bereits vorhanden.");
       await rollbackLateAdd();
       await loadAllRiders();
       await loadRaceRiders();
@@ -4052,7 +4053,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
     const existingCount = countUniqueHeatCategoryRiders(categoryHeats);
     const nextCount = Math.max(existingCount + 1, raceRidersAfter.filter((row: any) => getEffectiveHeatCategory(row.category) === heatCategory).length);
     if (nextCount > MAX_RIDERS_PER_RACE_CATEGORY) {
-      window.alert(
+      void showMessage(
         `Teilnehmer kann nicht hinzugefügt werden. Für die Kategorie "${heatCategory}" wären danach ${nextCount} Teilnehmer vorhanden. Maximal erlaubt sind ${MAX_RIDERS_PER_RACE_CATEGORY}.`,
       );
       await rollbackLateAdd();
@@ -4067,13 +4068,14 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
     if (needsRebuild) {
       const threshold = capacity || 8;
       const savedDataText = categoryHasSavedData ? "\n\nGespeicherte Resultate/Finals dieser Kategorie werden entfernt, damit die Kategorie neu gefahren oder neu erfasst werden kann." : "";
-      const proceed = window.confirm(
-        categoryHeats.length
-          ? `Achtung, Anzahl grösser ${threshold}. Soll bei dieser Kategorie neue Motos erstellt werden?
-
-Nur die Kategorie "${heatCategory}" wird neu eingeteilt. Bestehende Motos anderer Kategorien bleiben unverändert.${savedDataText}`
-          : `Für die Kategorie "${heatCategory}" existieren noch keine Motos. Soll diese Kategorie jetzt mit dem nachgemeldeten Teilnehmer erstellt werden?${savedDataText}`,
-      );
+      const proceed = await askConfirm({
+        title: `Motos für «${heatCategory}» ${categoryHeats.length ? "neu " : ""}erstellen?`,
+        message: categoryHeats.length
+          ? `Mit dem neuen Teilnehmer sind es mehr als ${threshold} Fahrer. Nur diese Kategorie wird neu eingeteilt, Motos anderer Kategorien bleiben unverändert.${savedDataText}`
+          : `Für diese Kategorie existieren noch keine Motos. Sie wird jetzt mit dem nachgemeldeten Teilnehmer erstellt.${savedDataText}`,
+        confirmLabel: categoryHeats.length ? "Motos neu erstellen" : "Motos erstellen",
+        danger: categoryHasSavedData,
+      });
       if (!proceed) {
         await rollbackLateAdd();
         await loadAllRiders();
@@ -4085,11 +4087,12 @@ Nur die Kategorie "${heatCategory}" wird neu eingeteilt. Bestehende Motos andere
       setHeats(orderRecordByCategories({ ...(heats || {}), [heatCategory]: rebuiltCategoryHeats }));
     } else {
       if (categoryHasSavedData) {
-        const proceed = window.confirm(
-          `Für die Kategorie "${heatCategory}" existieren bereits Resultate oder Finals.
-
-Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Finals dieser Kategorie werden entfernt, damit die Rangliste neu erfasst werden kann.`,
-        );
+        const proceed = await askConfirm({
+          title: "Teilnehmer trotzdem hinzufügen?",
+          message: `Für die Kategorie «${heatCategory}» existieren bereits Resultate oder Finals. Sie werden entfernt, damit die Rangliste neu erfasst werden kann.`,
+          confirmLabel: "Trotzdem hinzufügen",
+          danger: true,
+        });
         if (!proceed) {
           await rollbackLateAdd();
           await loadAllRiders();
@@ -4100,7 +4103,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       }
       const nextCategoryHeats = addRiderToExistingCategoryHeats(categoryHeats, rider, heatCategory);
       if (!nextCategoryHeats) {
-        window.alert("In dieser Kategorie konnte kein freier Gate-Platz gefunden werden. Bitte Kategorie neu einteilen.");
+        void showMessage("In dieser Kategorie konnte kein freier Gate-Platz gefunden werden. Bitte Kategorie neu einteilen.");
         await rollbackLateAdd();
         await loadAllRiders();
         await loadRaceRiders();
@@ -4130,9 +4133,12 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
 
   const resetHeats = async () => {
     if (
-      !window.confirm(
-        `${selectedRace} wirklich zurücksetzen? Motos, Finals und Resultate dieses Race werden gelöscht.`,
-      )
+      !(await askConfirm({
+        title: `${selectedRace} wirklich zurücksetzen?`,
+        message: "Motos, Finals und Resultate dieses Race werden gelöscht.",
+        confirmLabel: `${selectedRace} zurücksetzen`,
+        danger: true,
+      }))
     )
       return;
     await createSafetySaveState("Sicherheitsbackup vor Race-Reset");
@@ -4155,7 +4161,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     meta?: { confirmed?: boolean },
   ) => {
     if (raceClosed) {
-      alert(
+      void showMessage(
         "Dieses Race ist abgeschlossen. Resultate können erst nach dem Wiederöffnen geändert werden.",
       );
       return;
@@ -4180,7 +4186,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
 
   const saveFinalResult = (cat: string, roundName: string, data: any[], meta?: { confirmed?: boolean }) => {
     if (raceClosed) {
-      alert(
+      void showMessage(
         "Dieses Race ist abgeschlossen. Resultate können erst nach dem Wiederöffnen geändert werden.",
       );
       return;
@@ -4285,7 +4291,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
 
   const createMainFinalsFromSemifinals = async () => {
     if (raceClosed) {
-      alert("Dieses Race ist abgeschlossen. Für Änderungen Race zuerst wieder öffnen.");
+      void showMessage("Dieses Race ist abgeschlossen. Für Änderungen Race zuerst wieder öffnen.");
       return;
     }
 
@@ -4342,7 +4348,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     });
 
     if (createdCount === 0) {
-      window.alert(
+      void showMessage(
         warnings.length
           ? `Finals konnten noch nicht freigeschaltet werden:\n\n${warnings.join("\n")}`
           : "Es gibt keine offenen Halbfinals, aus denen Finals freigeschaltet werden können.",
@@ -4351,7 +4357,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     }
 
     if (warnings.length > 0) {
-      window.alert(`Einige Kategorien wurden übersprungen:\n\n${warnings.join("\n")}`);
+      void showMessage(`Einige Kategorien wurden übersprungen:\n\n${warnings.join("\n")}`);
     }
 
     setFinals(orderRecordByCategories(nextFinals));
@@ -4362,13 +4368,13 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
 
   const createFinals = async () => {
     if (raceClosed) {
-      alert(
+      void showMessage(
         "Dieses Race ist abgeschlossen. Für Änderungen Race zuerst wieder öffnen.",
       );
       return;
     }
     if (Object.keys(finals || {}).length > 0) {
-      if (!window.confirm("Finals neu erstellen? Bestehende Finalresultate werden gelöscht.")) return;
+      if (!(await askConfirm({ title: "Finals neu erstellen?", message: "Bestehende Finalresultate werden gelöscht.", confirmLabel: "Finals neu erstellen", danger: true }))) return;
       await createSafetySaveState("Sicherheitsbackup vor Finals neu erstellen");
     }
     const all: any = {};
@@ -4403,7 +4409,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     });
 
     if (tooLargeCategories.length > 0) {
-      window.alert(
+      void showMessage(
         `Finals können nicht erstellt werden. Maximal ${MAX_RIDERS_PER_RACE_CATEGORY} Teilnehmer pro Kategorie/Laufgruppe erlaubt.\n\n${tooLargeCategories.join("\n")}`,
       );
       return;
@@ -5895,9 +5901,10 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       : allRiders;
     const nextValue = !areAllSelectedForRace(race, category);
     if (
-      !window.confirm(
-        `${race}: ${category ? "Kategorie " + category : "alle Teilnehmer"} wirklich ${nextValue ? "auswählen" : "abwählen"}?`,
-      )
+      !(await askConfirm({
+        title: `${race}: ${category ? "Kategorie " + category : "alle Teilnehmer"} ${nextValue ? "auswählen" : "abwählen"}?`,
+        confirmLabel: nextValue ? "Auswählen" : "Abwählen",
+      }))
     )
       return;
 
@@ -5996,7 +6003,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
 
   const updateSeriesRaceCount = (nextRaw: number) => {
     if (seriesLocked) {
-      window.alert("Die Serie ist abgeschlossen. Bitte zuerst wieder öffnen.");
+      void showMessage("Die Serie ist abgeschlossen. Bitte zuerst wieder öffnen.");
       return;
     }
     const minAllowed = getMinimumSeriesRaceCount();
@@ -6004,7 +6011,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     const next = Math.max(minAllowed, Math.min(10, requested));
     if (next !== requested) {
       const used = getUsedRaceLabels();
-      window.alert(
+      void showMessage(
         `Die Anzahl Rennen kann nicht unter ${minAllowed} reduziert werden, weil bereits Daten vorhanden sind.${used.length ? `\n\nBetroffene Rennen: ${used.join(", ")}` : ""}`
       );
     }
@@ -6014,13 +6021,13 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
 
   const updateOverallCountingRaces = (nextRaw: number) => {
     if (seriesLocked) {
-      window.alert("Die Serie ist abgeschlossen. Bitte zuerst wieder öffnen.");
+      void showMessage("Die Serie ist abgeschlossen. Bitte zuerst wieder öffnen.");
       return;
     }
     const requested = Number(nextRaw) || 1;
     const next = Math.max(1, Math.min(seriesRaceCount, requested));
     if (next !== requested) {
-      window.alert(`Die Anzahl zählende Rennen muss zwischen 1 und ${seriesRaceCount} liegen.`);
+      void showMessage(`Die Anzahl zählende Rennen muss zwischen 1 und ${seriesRaceCount} liegen.`);
     }
     setOverallCountingRaces(next);
   };
@@ -6028,21 +6035,25 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
   const getSeriesRulesText = () =>
     `${seriesRaceCount} Rennen in Serie · beste ${overallCountingRaces} Resultate zählen · (${Math.max(0, seriesRaceCount - overallCountingRaces)}) Streichresultat${Math.max(0, seriesRaceCount - overallCountingRaces) === 1 ? "" : "e"}`;
 
-  const toggleSeriesLocked = () => {
+  const toggleSeriesLocked = async () => {
     if (seriesLocked) {
-      if (!window.confirm("Serie wieder öffnen? Danach können Serien-Einstellungen wieder geändert werden.")) return;
+      if (!(await askConfirm({ title: "Serie wieder öffnen?", message: "Danach können Serien-Einstellungen wieder geändert werden.", confirmLabel: "Serie öffnen" }))) return;
       setSeriesLocked(false);
       addChangeLog("Serie wieder geöffnet");
       return;
     }
-    if (!window.confirm("Serie abschliessen? Serien-Einstellungen werden gesperrt, bis die Serie wieder geöffnet wird.")) return;
+    if (!(await askConfirm({ title: "Serie abschliessen?", message: "Serien-Einstellungen werden gesperrt, bis die Serie wieder geöffnet wird.", confirmLabel: "Serie abschliessen" }))) return;
     setSeriesLocked(true);
     addChangeLog("Serie abgeschlossen");
   };
 
-  const saveSeriesTemplate = () => {
+  const saveSeriesTemplate = async () => {
     const suggested = homeEventSeries.trim() || `Vorlage ${seriesTemplates.length + 1}`;
-    const name = window.prompt("Name der Serienvorlage", suggested);
+    const name = (await askFields({
+      title: "Serienvorlage speichern",
+      fields: [{ name: "name", label: "Name der Serienvorlage", value: suggested }],
+      confirmLabel: "Vorlage speichern",
+    }))?.name;
     if (!name) return;
     const template = {
       id: `${Date.now()}`,
@@ -6057,14 +6068,14 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     addChangeLog(`Serienvorlage gespeichert: ${template.name}`);
   };
 
-  const applySeriesTemplate = (templateId: string) => {
+  const applySeriesTemplate = async (templateId: string) => {
     const template = seriesTemplates.find((x) => String(x.id) === String(templateId));
     if (!template) return;
     if (seriesLocked) {
-      window.alert("Die Serie ist abgeschlossen. Bitte zuerst wieder öffnen.");
+      void showMessage("Die Serie ist abgeschlossen. Bitte zuerst wieder öffnen.");
       return;
     }
-    if (!window.confirm(`Serienvorlage "${template.name}" übernehmen?`)) return;
+    if (!(await askConfirm({ title: `Serienvorlage «${template.name}» übernehmen?`, confirmLabel: "Vorlage übernehmen" }))) return;
     const minAllowed = getMinimumSeriesRaceCount();
     const nextRaceCount = Math.max(minAllowed, Math.min(10, Number(template.seriesRaceCount) || seriesRaceCount));
     const nextCounting = Math.max(1, Math.min(nextRaceCount, Number(template.overallCountingRaces) || overallCountingRaces));
@@ -6075,10 +6086,10 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     addChangeLog(`Serienvorlage übernommen: ${template.name}`);
   };
 
-  const deleteSeriesTemplate = (templateId: string) => {
+  const deleteSeriesTemplate = async (templateId: string) => {
     const template = seriesTemplates.find((x) => String(x.id) === String(templateId));
     if (!template) return;
-    if (!window.confirm(`Serienvorlage "${template.name}" löschen?`)) return;
+    if (!(await askConfirm({ title: `Serienvorlage «${template.name}» löschen?`, confirmLabel: "Vorlage löschen", danger: true }))) return;
     setSeriesTemplates((prev) => prev.filter((x) => String(x.id) !== String(templateId)));
     addChangeLog(`Serienvorlage gelöscht: ${template.name}`);
   };
@@ -6265,30 +6276,25 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
 
   const createOverallRanking = async () => {
     if (overallLocked) {
-      window.alert("Die Gesamtwertung ist gesperrt. Bitte zuerst freigeben, bevor sie neu erstellt wird.");
+      void showMessage("Die Gesamtwertung ist gesperrt. Bitte zuerst freigeben, bevor sie neu erstellt wird.");
       return;
     }
     const preview = getOverallPreviewRows();
     const summary = preview.map((x) => `${x.race}: ${x.count} Resultate (${x.status})`).join("\n");
     const requiredCountingRaces = Math.max(1, Math.min(overallCountingRaces, seriesRaceCount));
-    const mode = window.prompt(
-      `Gesamtwertung erstellen: Welche Teilnehmer sollen erscheinen?\n\n` +
-        `1 = Alle Teilnehmer mit mindestens einem Resultat\n` +
-        `2 = Nur Teilnehmer mit genügend Rennen (${requiredCountingRaces})\n\n` +
-        `Eingabe 1 oder 2:`,
-      "1",
-    );
-    if (mode === null) return;
-    const normalizedMode = String(mode).trim();
-    if (normalizedMode !== "1" && normalizedMode !== "2") {
-      window.alert("Bitte Gesamtwertung nochmals erstellen und 1 oder 2 eingeben.");
-      return;
-    }
-    const onlyEnoughRaces = normalizedMode === "2";
+    const mode = await askChoice({
+      title: "Welche Teilnehmer sollen in der Gesamtwertung erscheinen?",
+      message: `${seriesRaceCount} Rennen, beste ${overallCountingRaces} zählen. Bei Gleichstand entscheiden die besseren Streichresultate.\n\n${summary}`,
+      options: [
+        { value: "all", label: "Alle Teilnehmer", description: "Mit mindestens einem Resultat" },
+        { value: "enough", label: "Nur mit genügend Rennen", description: `Mindestens ${requiredCountingRaces} Rennen gefahren` },
+      ],
+    });
+    if (!mode) return;
+    const onlyEnoughRaces = mode === "enough";
     const modeLabel = onlyEnoughRaces
       ? `Nur Teilnehmer mit genügend Rennen (${requiredCountingRaces})`
       : "Alle Teilnehmer mit mindestens einem Resultat";
-    if (!window.confirm(`Gesamtwertung jetzt erstellen/aktualisieren?\n\nModus: ${modeLabel}\nSerien-Einstellung: ${seriesRaceCount} Rennen, beste ${overallCountingRaces} zählen.\nTie-Breaker: bessere Streichresultate.\n\n${summary}`)) return;
     const nextOverall = calculateOverallByCategory(onlyEnoughRaces);
     setGeneratedOverallByCategory(nextOverall);
     setOverallManualOrder({});
@@ -6299,18 +6305,18 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     setViewMode("overall");
   };
 
-  const toggleOverallLocked = () => {
+  const toggleOverallLocked = async () => {
     if (Object.keys(overallByCategory).length === 0) {
-      window.alert("Es ist noch keine Gesamtwertung erstellt.");
+      void showMessage("Es ist noch keine Gesamtwertung erstellt.");
       return;
     }
     if (overallLocked) {
-      if (!window.confirm("Gesamtwertung freigeben? Danach kann sie wieder neu erstellt oder manuell geändert werden.")) return;
+      if (!(await askConfirm({ title: "Gesamtwertung freigeben?", message: "Danach kann sie wieder neu erstellt oder manuell geändert werden.", confirmLabel: "Freigeben" }))) return;
       setOverallLocked(false);
       addChangeLog("Gesamtwertung freigegeben");
       return;
     }
-    if (!window.confirm("Gesamtwertung sperren? Manuelle Änderungen und Neuerstellung sind danach geschützt.")) return;
+    if (!(await askConfirm({ title: "Gesamtwertung sperren?", message: "Sie ist danach vor manuellen Änderungen und Neuerstellung geschützt.", confirmLabel: "Sperren" }))) return;
     setOverallLocked(true);
     addChangeLog("Gesamtwertung gesperrt");
   };
@@ -6359,12 +6365,14 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     return warnings;
   };
 
-  const toggleRaceClosed = () => {
+  const toggleRaceClosed = async () => {
     if (raceClosed) {
       if (
-        !window.confirm(
-          `${selectedRace} wieder öffnen? Danach können Resultate wieder geändert werden.`,
-        )
+        !(await askConfirm({
+          title: `${selectedRace} wieder öffnen?`,
+          message: "Danach können Resultate wieder geändert werden.",
+          confirmLabel: `${selectedRace} öffnen`,
+        }))
       )
         return;
       setRaceClosed(false);
@@ -6377,18 +6385,23 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       ? `\n\nWarnungen vor dem Abschluss:\n${warnings.slice(0, 12).join("\n")}`
       : "";
     if (
-      !window.confirm(
-        `${selectedRace} abschliessen und sperren? Motos, Finals und Resultate sind danach gegen versehentliche Änderungen geschützt.${warningText}`,
-      )
+      !(await askConfirm({
+        title: `${selectedRace} abschliessen und sperren?`,
+        message: `Motos, Finals und Resultate sind danach gegen versehentliche Änderungen geschützt.${warningText}`,
+        confirmLabel: warnings.length ? "Trotzdem abschliessen" : "Race abschliessen",
+      }))
     )
       return;
     setRaceClosed(true);
     addChangeLog(`${selectedRace}: abgeschlossen`);
 
     if (isCurrentRaceLive) {
-      const shouldEndLive = window.confirm(
-        `${selectedRace} wurde abgeschlossen.\n\nSoll die öffentliche Live-Ansicht jetzt auch beendet werden?\n\nOK = Live-Ansicht beenden\nAbbrechen = Live-Ansicht weiter anzeigen`,
-      );
+      const shouldEndLive = await askConfirm({
+        title: "Live-Ansicht auch beenden?",
+        message: `${selectedRace} ist abgeschlossen. Die Zuschauer sehen das Rennen, bis du die Live-Ansicht beendest.`,
+        confirmLabel: "Live-Ansicht beenden",
+        cancelLabel: "Weiter anzeigen",
+      });
       if (shouldEndLive) {
         window.setTimeout(() => {
           void deactivateCurrentRaceLive(true);
@@ -6460,7 +6473,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       if (logChange) addChangeLog(`Zwischenspeicher aktualisiert: ${formatDateTime(iso)}`);
       return iso;
     } catch (error: any) {
-      alert(`Speichern fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
+      void showError(`Speichern fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
       return "";
     }
   };
@@ -6558,7 +6571,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       addChangeLog(`${reason}: ${fileName}`);
     } catch (error: any) {
       setBackupMessage("");
-      alert(
+      void showError(
         `Backup-Export fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`,
       );
     }
@@ -6634,7 +6647,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       const message = "Online-Speicher ist noch nicht konfiguriert. Bitte Vercel Environment Variables prüfen.";
       setOnlineStatus({ ok: false, exists: false, message });
       setOnlineStorageMessage(message);
-      if (showAlert) window.alert(message);
+      if (showAlert) void showMessage(message);
       return null;
     }
 
@@ -6655,7 +6668,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
         if (!(error instanceof FirebaseSessionRejectedError)) {
           const message = `${actionLabel}: Keine Verbindung zum Login-Server. Du bleibst angemeldet, bitte später erneut versuchen.`;
           setOnlineStorageMessage(message);
-          if (showAlert) window.alert(message);
+          if (showAlert) void showError(message);
           return null;
         }
         signOutFirebaseAuth();
@@ -6667,7 +6680,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     const message = `${actionLabel} benötigt eine Anmeldung. Bitte zuerst mit Firebase E-Mail und Passwort anmelden.`;
     setFirebaseAuthMessage(message);
     setOnlineStorageMessage(message);
-    if (showAlert) window.alert(message);
+    if (showAlert) void showMessage(message);
     return null;
   };
 
@@ -6687,7 +6700,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     } catch (error: any) {
       const message = error?.message || "Firebase Login fehlgeschlagen.";
       setFirebaseAuthMessage(message);
-      window.alert(message);
+      void showError(message);
     } finally {
       setFirebaseAuthLoading(false);
     }
@@ -6726,12 +6739,12 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       const revisionNote = statusResult.saveRevision ? ` Revision: ${statusResult.saveRevision}.` : "";
       const message = `${statusResult.message}${statusResult.updatedAt ? ` Stand: ${formatDateTime(statusResult.updatedAt)}.` : ""}${deviceNote}${revisionNote}${backupNote}`;
       setOnlineStorageMessage(statusResult.ok && backupResult.ok ? "" : message);
-      if (showAlert) window.alert(message);
+      if (showAlert) void showMessage(message);
       return { statusResult, backupResult };
     } catch (error: any) {
       const message = `Online-Status konnte nicht geprüft werden: ${error?.message || "Unbekannter Fehler"}`;
       setOnlineStorageMessage(message);
-      if (showAlert) window.alert(message);
+      if (showAlert) void showError(message);
       return null;
     } finally {
       setOnlineStatusLoading(false);
@@ -6760,24 +6773,22 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     setOnlineStatus(status);
     if (!status.ok || !status.exists || !isOnlineStatusNewerThanLastKnownSave(status)) return { canSave: true, status };
 
-    const message = `Online-Konflikt erkannt.
-
-Der Online-Stand wurde seit deiner letzten bekannten Speicherung geändert.
+    const choice = await askChoice({
+      title: "Online liegt ein neuerer Stand",
+      message: `Der Online-Stand wurde seit deiner letzten bekannten Speicherung geändert.
 
 Online: ${formatDateTime(status.updatedAt)}${status.savedByDevice ? ` · Gerät: ${status.savedByDevice}` : ""}
-Dieses Gerät: ${lastSaveAt ? formatDateTime(lastSaveAt) : "unbekannt"}
-
-Bitte wählen:
-1 = Meine lokale Version trotzdem online speichern
-2 = Online-Version laden
-3 = Abbrechen`;
-    const choice = window.prompt(message, "3");
-    const normalized = String(choice || "").trim();
-    if (normalized === "1") {
+Dieses Gerät: ${lastSaveAt ? formatDateTime(lastSaveAt) : "unbekannt"}`,
+      options: [
+        { value: "load", label: "Online-Stand laden", description: "Die Auswahl zum Laden wird geöffnet" },
+        { value: "overwrite", label: "Lokalen Stand speichern", description: "Überschreibt den neueren Online-Stand", tone: "danger" },
+      ],
+    });
+    if (choice === "overwrite") {
       setSaveConflictMessage("Konflikt bewusst überschrieben. Lokale Version wurde online gespeichert.");
       return { canSave: true, status };
     }
-    if (normalized === "2") {
+    if (choice === "load") {
       setShowSaveDialog(false);
       setLoadTarget({ type: "latest", updatedAt: status.updatedAt, savedByDevice: status.savedByDevice });
       return { canSave: false, status };
@@ -6845,7 +6856,8 @@ Bitte wählen:
 
   // Läuft im Hintergrund und fragt nie nach. Einen neueren Stand eines anderen Geräts überschreibt es nicht.
   autoSaveCallbackRef.current = async () => {
-    if (autoSaveInProgressRef.current || restoreInProgressRef.current || showSaveDialog) return;
+    // Solange eine Frage offen ist (z. B. «Online-Stand laden?»), darf kein Stand online überschrieben werden.
+    if (isDialogOpen() || autoSaveInProgressRef.current || restoreInProgressRef.current || showSaveDialog) return;
     if (!firebaseAuthReady || !isFirebaseSignedIn || !hasEnteredApp || isPublicLiveView || !isOnlineStorageConfigured()) return;
     autoSaveInProgressRef.current = true;
     try {
@@ -6956,14 +6968,14 @@ Bitte wählen:
   };
 
   const removeSaveState = async (item: OnlineBackupListItem) => {
-    if (!window.confirm(`Speicherstand «${item.label}» vom ${formatDateTime(item.createdAt)} endgültig löschen?`)) return;
+    if (!(await askConfirm({ title: "Speicherstand endgültig löschen?", message: `${item.label}\nGespeichert: ${formatDateTime(item.createdAt)}`, confirmLabel: "Endgültig löschen", danger: true }))) return;
     const authSession = await ensureOnlineAuthSession("Speicherstand löschen");
     if (!authSession) return;
     setBusyMessage("Speicherstand wird gelöscht ...");
     const result = await deleteOnlineBackup(item.id);
     setBusyMessage("");
     if (result.ok) setOnlineBackups(result.backups);
-    else window.alert(result.message);
+    else void showError(result.message);
   };
 
   const offerOnlineStateAtStartup = async () => {
@@ -6976,17 +6988,15 @@ Bitte wählen:
       if (!statusResult.ok) throw new Error(statusResult.message || "Online-Status konnte nicht geprüft werden.");
       if (!statusResult.exists) return;
 
-      const loadNow = window.confirm(
-        `Letzten Online-Stand laden?
-
-Stand: ${statusResult.updatedAt ? formatDateTime(statusResult.updatedAt) : "unbekannt"}
+      const loadNow = await askConfirm({
+        title: "Letzten Online-Stand laden?",
+        message: `Stand: ${statusResult.updatedAt ? formatDateTime(statusResult.updatedAt) : "unbekannt"}
 Version: ${statusResult.appVersion || "-"}
 
-Ja = letzten Online-Stand laden
-Abbrechen = lokale Daten auf diesem Gerät behalten
-
 Vor dem Laden wird dein jetziger Stand automatisch gesichert.`,
-      );
+        confirmLabel: "Online-Stand laden",
+        cancelLabel: "Lokal behalten",
+      });
       if (!loadNow) {
         setOnlineStorageMessage("Lokaler Stand beibehalten. Online-Stand wurde beim Start nicht geladen.");
         return;
@@ -7028,7 +7038,7 @@ Vor dem Laden wird dein jetziger Stand automatisch gesichert.`,
 
       const validation = validateBackupStructure(backup);
       if (!validation.ok) {
-        alert(validation.message || "Die Backup-Datei ist unvollständig oder beschädigt.");
+        void showMessage(validation.message || "Die Backup-Datei ist unvollständig oder beschädigt.");
         event.target.value = "";
         return;
       }
@@ -7036,10 +7046,9 @@ Vor dem Laden wird dein jetziger Stand automatisch gesichert.`,
       const backupSummary = getBackupSummary(backup);
       const schemaNote = backupSummary.schemaNote;
       const exportedAt = backupSummary.exportedAt;
-      const ok = window.confirm(
-        `Komplettes Backup importieren?
-
-Datei: ${file.name}
+      const ok = await askConfirm({
+        title: "Komplettes Backup importieren?",
+        message: `Datei: ${file.name}
 Erstellt: ${exportedAt}
 Rennen/Rennserien: ${backupSummary.eventCount}
 Teilnehmer: ${backupSummary.riderCount}
@@ -7048,7 +7057,9 @@ Backup-Version: ${backupSummary.backupVersion}
 Datenstruktur-Version: ${backupSummary.dataSchemaVersion}${schemaNote}
 
 Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig überschrieben.`,
-      );
+        confirmLabel: "Backup importieren",
+        danger: true,
+      });
 
       if (!ok) {
         event.target.value = "";
@@ -7060,11 +7071,11 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
       await restoreFullAppBackupEnvelope(backup);
       appStorage.setItem(DEVICE_SAVED_FINGERPRINT_KEY, "");
 
-      alert("Backup erfolgreich importiert. Die bisherigen lokalen Daten auf diesem Gerät wurden vollständig ersetzt. Die App wird jetzt neu geladen.");
+      await showMessage("Die bisherigen lokalen Daten auf diesem Gerät wurden vollständig ersetzt. Die App wird jetzt neu geladen.", "Backup erfolgreich importiert");
       reloadWithoutStartScreen();
     } catch (error: any) {
       restoreInProgressRef.current = false;
-      alert(
+      void showError(
         `Backup-Import fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`,
       );
     }
@@ -7073,7 +7084,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
   };
   const exportOverallExcel = () => {
     if (Object.keys(overallByCategory).length === 0) {
-      window.alert("Es ist noch keine Gesamtwertung erstellt.");
+      void showMessage("Es ist noch keine Gesamtwertung erstellt.");
       return;
     }
     const rows: any[] = [];
@@ -7205,7 +7216,13 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
       await navigator.clipboard.writeText(liveUrl);
       setLiveRaceMessage("Live-Link kopiert.");
     } catch {
-      window.prompt("Live-Link kopieren:", liveUrl);
+      await askFields({
+        title: "Live-Link kopieren",
+        message: "Automatisches Kopieren ist hier nicht möglich. Bitte den Link markieren und kopieren.",
+        fields: [{ name: "url", label: "Live-Link", value: liveUrl }],
+        confirmLabel: "Fertig",
+        cancelLabel: "Schliessen",
+      });
     }
   };
 
@@ -7341,12 +7358,12 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
         ? `Live veröffentlicht: ${result.data.eventName} · ${result.data.raceName} · ${formatDateTime(result.updatedAt || result.data.updatedAt)}`
         : result.message;
       setLiveRaceMessage(message);
-      if (showAlert) window.alert(message);
+      if (showAlert) void showMessage(message);
       return result;
     } catch (error: any) {
       const message = `Live-Status konnte nicht geprüft werden: ${error?.message || "Unbekannter Fehler"}`;
       setLiveRaceMessage(message);
-      if (showAlert) window.alert(message);
+      if (showAlert) void showError(message);
       return null;
     } finally {
       setLiveRaceLoading(false);
@@ -7359,7 +7376,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
     if (!authSession) return false;
 
     if (!currentEventId) {
-      if (manual) window.alert("Bitte zuerst ein Rennen öffnen.");
+      if (manual) void showMessage("Bitte zuerst ein Rennen öffnen.");
       return false;
     }
 
@@ -7384,7 +7401,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
         ? `Live-Veröffentlichung fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`
         : `Automatische Live-Aktualisierung fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`;
       setLiveRaceMessage(message);
-      if (manual) window.alert(message);
+      if (manual) void showError(message);
       return false;
     } finally {
       if (showLoading) setLiveRaceLoading(false);
@@ -7415,9 +7432,12 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
     if (!authSession) return false;
 
     if (!skipConfirm) {
-      const ok = window.confirm(
-        `Live-Ansicht beenden?\n\nDie Zuschauer sehen danach kein aktives Live-Rennen mehr. Die internen Renn- und Resultatdaten bleiben unverändert.`,
-      );
+      const ok = await askConfirm({
+        title: "Live-Ansicht beenden?",
+        message: "Die Zuschauer sehen danach kein aktives Live-Rennen mehr. Die internen Renn- und Resultatdaten bleiben unverändert.",
+        confirmLabel: "Live-Ansicht beenden",
+        danger: true,
+      });
       if (!ok) return false;
     }
 
@@ -7435,7 +7455,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
     } catch (error: any) {
       const message = `Live-Rennen beenden fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`;
       setLiveRaceMessage(message);
-      window.alert(message);
+      void showError(message);
       return false;
     } finally {
       setLiveRaceLoading(false);
@@ -8822,8 +8842,8 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (!window.confirm("Diesen bestehenden Teilnehmer bearbeiten statt einen neuen Eintrag zu erstellen?")) return;
+                        onClick={async () => {
+                          if (!(await askConfirm({ title: "Bestehenden Teilnehmer bearbeiten?", message: "Es wird kein neuer Eintrag erstellt.", confirmLabel: "Bestehenden bearbeiten" }))) return;
                           setSelectedMasterParticipant(null);
                           setLastEditedMasterParticipantId(String(participant.raw?.id || ""));
                           seedMasterParticipantDraftLookup(participant);
