@@ -1,6 +1,6 @@
-export const APP_VERSION = "v1.14.1";
+export const APP_VERSION = "v1.14.2";
 export const APP_NAME = "BMX Race Manager";
-export const APP_CHANGE_NOTE = "Speicherstände als Kacheln und Home-Knopf";
+export const APP_CHANGE_NOTE = "Logo führt zur Versionsauswahl";
 
 export const DATA_SCHEMA_VERSION = 8;
 export const BACKUP_VERSION = 2;

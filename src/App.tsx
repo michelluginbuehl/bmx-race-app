@@ -5064,13 +5064,10 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
         {isFirebaseSignedIn && <button onClick={logoutFirebaseAuth} style={{ marginLeft: 8 }}>Abmelden</button>}
       </div>}
     <AppHeader
-      onHomeClick={async () => {
-        if (!isFirebaseSignedIn) return;
-        await saveBeforeLeavingRace();
-        setAppShellView("events");
-        setViewMode("dashboard");
+      onLogoClick={() => {
+        // Zuschauer ohne Anmeldung bleiben in der Live-Ansicht.
+        if (isFirebaseSignedIn && (hasEnteredApp || isPublicLiveView)) void goToVersionSelection();
       }}
-      onVersionSelectionClick={isFirebaseSignedIn && (hasEnteredApp || isPublicLiveView) ? () => void goToVersionSelection() : undefined}
       colors={colors}
     />
     </>

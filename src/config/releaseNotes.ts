@@ -8,6 +8,15 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.14.2",
+    date: "2026-12-24",
+    title: "Logo führt zur Versionsauswahl (Testumgebung)",
+    items: [
+      "Tippen auf das Logo führt auf allen Seiten zur Auswahl Testumgebung / Richtige Version, ohne Bewegungseffekt",
+      "Der Home-Knopf neben dem Logo ist entfernt",
+    ],
+  },
+  {
     version: "v1.14.1",
     date: "2026-12-24",
     title: "Speicherstände als Kacheln und Home-Knopf (Testumgebung)",

@@ -4,23 +4,17 @@ import { IS_TEST_ENVIRONMENT } from "../config/environment";
 import headerBannerImage from "../assets/header-banner.jpg";
 
 type AppHeaderProps = {
-  onHomeClick: () => void | Promise<void>;
-  onVersionSelectionClick?: () => void;
+  onLogoClick: () => void;
   colors: Record<string, string>;
 };
 
-export default function AppHeader({ onHomeClick, onVersionSelectionClick }: AppHeaderProps) {
+export default function AppHeader({ onLogoClick }: AppHeaderProps) {
   return (
     <header className="bmx-ios-header" aria-label="BMX Race Manager Kopfzeile">
-      {onVersionSelectionClick && (
-        <button type="button" onClick={onVersionSelectionClick} title="Zur Auswahl Testumgebung / Richtige Version" className="bmx-ios-header-selection">
-          Home
-        </button>
-      )}
       <button
         type="button"
-        onClick={onHomeClick}
-        title="Zum Dashboard"
+        onClick={onLogoClick}
+        title="Zur Auswahl Testumgebung / Richtige Version"
         className="bmx-ios-header-home"
       >
         <img

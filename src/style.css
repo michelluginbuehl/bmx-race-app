@@ -50,7 +50,7 @@ button:not(.bmx-ios-header-home) {
   transition: transform .12s ease, box-shadow .16s ease, filter .16s ease;
 }
 
-button:not(:disabled):active { transform: scale(.985); }
+button:not(:disabled):not(.bmx-ios-header-home):active { transform: scale(.985); }
 button:disabled { opacity: .46 !important; }
 
 input, select, textarea {
@@ -97,19 +97,6 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-}
-
-.bmx-ios-header-selection {
-  flex: 0 0 auto;
-  min-height: 48px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 12px;
-  background: #2563eb;
-  color: #fff;
-  font-size: 15px;
-  font-weight: 800;
-  cursor: pointer;
 }
 
 .bmx-save-state-grid {
