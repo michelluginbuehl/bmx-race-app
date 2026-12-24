@@ -8,6 +8,16 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.14.3",
+    date: "2026-12-24",
+    title: "Rangliste bei DNF im Final korrigiert (Testumgebung)",
+    items: [
+      "Ein DNF im A-Final steht hinter den A-Final-Fahrern im Ziel, aber vor dem B-Final, ebenso bei B-, C- und D-Final",
+      "Gilt für Race-Rangliste, PDF, Zuschaueransicht und Gesamtwertungspunkte",
+      "Eine bereits erstellte Gesamtwertung muss neu erstellt werden, damit die Korrektur erscheint",
+    ],
+  },
+  {
     version: "v1.14.2",
     date: "2026-12-24",
     title: "Logo führt zur Versionsauswahl (Testumgebung)",

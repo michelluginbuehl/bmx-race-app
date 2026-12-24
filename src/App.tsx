@@ -17,7 +17,7 @@ import { FirebaseSessionRejectedError, getValidFirebaseAuthSession, refreshFireb
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
-import { shouldIncludePreliminaryRankingRow } from "./utils/raceRanking";
+import { shouldIncludePreliminaryRankingRow, sortFinalRankingRows, sortRaceResultRows } from "./utils/raceRanking";
 import { DUMMY_RACE_LOCATION, DUMMY_RACE_NAME, createDummyRiders } from "./utils/dummyRace";
 
 const ROW_HEIGHT = 30;
@@ -5427,20 +5427,6 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     );
   };
 
-  const getResultStatusOrder = (status: any) => {
-    const value = String(status || "").toUpperCase();
-    if (value === "DNF" || value === "DNS") return 1;
-    if (value === "DSQ") return 2;
-    return 0;
-  };
-
-  const sortRaceResultRows = (rows: any[]) =>
-    [...rows].sort((a: any, b: any) => {
-      const statusDiff = getResultStatusOrder(a.status) - getResultStatusOrder(b.status);
-      if (statusDiff !== 0) return statusDiff;
-      return Number(a.rank || 999) - Number(b.rank || 999);
-    });
-
   const buildFinalCategoryRanking = (cat: string, useManualOrder = true) => {
     const roundOrder = RACE_RANKING_ROUND_ORDER;
     const ranking: any[] = [];
@@ -5481,10 +5467,10 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       });
     });
 
-    if (!useManualOrder) return sortRaceResultRows(ranking).map((item, index) => ({ ...item, rank: index + 1 }));
+    if (!useManualOrder) return sortFinalRankingRows(ranking, RACE_RANKING_ROUND_ORDER).map((item, index) => ({ ...item, rank: index + 1 }));
 
     const saved = finalManualOrder[cat] || [];
-    if (saved.length === 0) return sortRaceResultRows(ranking).map((item, index) => ({ ...item, rank: index + 1 }));
+    if (saved.length === 0) return sortFinalRankingRows(ranking, RACE_RANKING_ROUND_ORDER).map((item, index) => ({ ...item, rank: index + 1 }));
 
     const map = new Map(ranking.map((item) => [item.riderId, item]));
     const ordered: any[] = [];
@@ -6156,7 +6142,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       return ordered.map((item, index) => ({ ...item, rank: index + 1 }));
     }
 
-    return sortRaceResultRows(ranking).map((item, index) => ({ ...item, rank: index + 1 }));
+    return sortFinalRankingRows(ranking, RACE_RANKING_ROUND_ORDER).map((item, index) => ({ ...item, rank: index + 1 }));
   };
 
   const buildRacePointsMap = (race: RaceName) => {
@@ -9155,6 +9141,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
               <li>Die App erstellt grundsätzlich 3 Motos. Pro Laufgruppe sind maximal 8 Fahrer vorgesehen.</li>
               <li>In den Motos werden eingegebene Ränge als Rangpunkte gezählt: 1. Platz = 1 Punkt, 2. Platz = 2 Punkte usw.</li>
               <li>DNF zählt in den Motos mit 10 Punkten, DSQ mit 50 Punkten.</li>
+              <li>DNF in einem Final bleibt rangiert: hinter den Fahrern im Ziel desselben Finals, aber vor dem nächsten Final (A vor B vor C vor D).</li>
               <li>DNS in einem Final-/Endresultat wird nicht in der Race-Rangliste geführt und erhält keine Gesamtwertungspunkte für dieses Rennen.</li>
               <li>Ab 20 Teilnehmern gehen die besten 16 Fahrer nach den Motos in zwei Halbfinals.</li>
               <li>Aus den Halbfinals kommen die besten 4 Fahrer pro Halbfinal in den A-Final; die restlichen gewerteten Fahrer kommen in den B-Final.</li>
