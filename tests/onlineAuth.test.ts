@@ -50,7 +50,8 @@ describe("Firebase auth persistence", () => {
     const restored = await auth.getValidFirebaseAuthSession();
     expect(restored?.idToken).toBe("id-token-1");
     expect(restored?.refreshToken).toBe("refresh-token-1");
-    expect(fetch).toHaveBeenCalledTimes(1);
+    const firebaseCalls = fetch.mock.calls.filter(([url]) => String(url).startsWith("https://"));
+    expect(firebaseCalls).toHaveLength(1);
   });
 
   it("removes the persisted session on explicit sign-out", async () => {

@@ -1,5 +1,8 @@
 import { LOCAL_STORAGE_PREFIX } from "../config/environment";
 
+// Die Anmeldung gehört nicht zu den App-Daten und darf beim Laden oder Zurücksetzen von Daten nicht gelöscht werden.
+const AUTH_KEY_PREFIX = "bmx_firebase_auth_session";
+
 export const appStorage = {
   getItem(key: string): string | null {
     return window.localStorage.getItem(LOCAL_STORAGE_PREFIX + key);
@@ -12,7 +15,7 @@ export const appStorage = {
   },
   keys(): string[] {
     return Object.keys(window.localStorage)
-      .filter((key) => LOCAL_STORAGE_PREFIX ? key.startsWith(LOCAL_STORAGE_PREFIX) : !key.startsWith("bmx_test:"))
+      .filter((key) => LOCAL_STORAGE_PREFIX ? key.startsWith(LOCAL_STORAGE_PREFIX) : !key.startsWith("bmx_test:") && !key.startsWith(AUTH_KEY_PREFIX))
       .map((key) => key.slice(LOCAL_STORAGE_PREFIX.length));
   },
   readJson<T>(key: string, fallback: T): T {

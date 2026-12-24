@@ -10,7 +10,8 @@ import { APP_CHANGE_NOTE, APP_NAME, APP_VERSION, DATA_SCHEMA_VERSION, STORAGE_KE
 import { appStorage, encodeStorageValue } from "./utils/storage";
 import { createBackupEnvelope, getBackupSummary, normalizeManagedEventsForSchema, validateBackupStructure } from "./utils/backup";
 import { createOnlineBackup, deactivatePublicLiveRace, getOnlineAppStateStatus, isOnlineStorageConfigured, listOnlineBackups, loadOnlineAppState, loadOnlineBackup, loadPublicLiveRace, loadPublicLiveRaceMeta, publishPublicLiveRace, saveOnlineAppState, setOnlineStorageAuthToken, type OnlineBackupListItem, type OnlineStorageStatus, type PublicLiveRaceMeta, type PublicLiveRacePayload } from "./utils/onlineStorage";
-import { getValidFirebaseAuthSession, refreshFirebaseAuthSession, signInWithFirebaseEmailPassword, signOutFirebaseAuth, type FirebaseAuthSession } from "./utils/onlineAuth";
+import { clearStartScreenSkip, environmentEntryUrl, reloadWithoutStartScreen, shouldSkipStartScreen } from "./utils/startScreen";
+import { FirebaseSessionRejectedError, getValidFirebaseAuthSession, refreshFirebaseAuthSession, signInWithFirebaseEmailPassword, signOutFirebaseAuth, type FirebaseAuthSession } from "./utils/onlineAuth";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
@@ -245,6 +246,7 @@ export default function App() {
   const [firebaseAuthLoading, setFirebaseAuthLoading] = useState(false);
   const [firebaseAuthMessage, setFirebaseAuthMessage] = useState("");
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
+  const [hasEnteredApp, setHasEnteredApp] = useState(shouldSkipStartScreen);
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [loadedRace, setLoadedRace] = useState<RaceName | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -335,6 +337,8 @@ export default function App() {
     [managedEvents, currentEventId],
   );
 
+
+  useEffect(() => clearStartScreenSkip(), []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -6532,7 +6536,13 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
         setOnlineStorageAuthToken(refreshedSession.idToken);
         if (refreshedSession.email) setFirebaseAuthEmail(refreshedSession.email);
         return refreshedSession;
-      } catch {
+      } catch (error) {
+        if (!(error instanceof FirebaseSessionRejectedError)) {
+          const message = `${actionLabel}: Keine Verbindung zum Login-Server. Du bleibst angemeldet, bitte später erneut versuchen.`;
+          setOnlineStorageMessage(message);
+          if (showAlert) window.alert(message);
+          return null;
+        }
         signOutFirebaseAuth();
       }
     }
@@ -6553,6 +6563,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       const session = await signInWithFirebaseEmailPassword(firebaseAuthEmail, firebaseAuthPassword);
       if (!canEnterEnvironment(session.localId)) throw new Error("Die Testumgebung ist nur für Michel freigegeben.");
       setFirebaseAuthSession(session);
+      setHasEnteredApp(true);
       setOnlineStorageAuthToken(session.idToken);
       setFirebaseAuthPassword("");
       setFirebaseAuthMessage(`Angemeldet als ${session.email}`);
@@ -6572,6 +6583,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     setFirebaseAuthSession(null);
     setPublicLiveRace(null);
     setPublicLiveMeta(null);
+    setHasEnteredApp(false);
     setOnlineStorageAuthToken("");
     setFirebaseAuthPassword("");
     setOnlineStorageMessage("Abgemeldet. Online speichern/laden ist gesperrt.");
@@ -6811,7 +6823,7 @@ Bitte wählen:
     await exportBackup(`Sicherheitsbackup vor Laden von ${sourceLabel}`);
     await restoreFullAppBackupEnvelope(backup);
     alert(`${sourceLabel} erfolgreich geladen. Die App wird jetzt neu geladen.`);
-    window.location.reload();
+    reloadWithoutStartScreen();
     return true;
   };
 
@@ -6875,7 +6887,7 @@ Vor dem Laden wird automatisch ein Sicherheitsbackup der lokalen Daten erstellt.
   };
 
   useEffect(() => {
-    if (!firebaseAuthReady || !firebaseAuthSession?.idToken || isPublicLiveView) return;
+    if (!firebaseAuthReady || !firebaseAuthSession?.idToken || isPublicLiveView || !hasEnteredApp) return;
 
     const promptKey = IS_TEST_ENVIRONMENT
       ? "bmx_test_online_startup_prompt_done_v1"
@@ -6889,7 +6901,7 @@ Vor dem Laden wird automatisch ein Sicherheitsbackup der lokalen Daten erstellt.
     }
 
     void loadOnlineFullAppState({ startup: true });
-  }, [firebaseAuthReady, firebaseAuthSession?.idToken, isPublicLiveView]);
+  }, [firebaseAuthReady, firebaseAuthSession?.idToken, isPublicLiveView, hasEnteredApp]);
 
   const createNamedOnlineBackup = async () => {
     const authSession = await ensureOnlineAuthSession("Online-Backup erstellen");
@@ -7007,7 +7019,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
       await restoreFullAppBackupEnvelope(backup);
 
       alert("Backup erfolgreich importiert. Die bisherigen lokalen Daten auf diesem Gerät wurden vollständig ersetzt. Die App wird jetzt neu geladen.");
-      window.location.reload();
+      reloadWithoutStartScreen();
     } catch (error: any) {
       alert(
         `Backup-Import fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`,
@@ -7664,8 +7676,8 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
             </div>
 
             <nav aria-label="Umgebung auswählen" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 20 }}>
-              <a href={PRODUCTION_APP_URL} aria-current={!IS_TEST_ENVIRONMENT ? "page" : undefined} style={{ ...compactHomeButtonStyle, textAlign: "center", padding: 14, textDecoration: "none", border: !IS_TEST_ENVIRONMENT ? "2px solid #2563eb" : "1px solid #ccd5df" }}>Richtige Version</a>
-              <a href={TEST_APP_URL || "#"} aria-current={IS_TEST_ENVIRONMENT ? "page" : undefined} style={{ ...compactHomeButtonStyle, textAlign: "center", padding: 14, textDecoration: "none", border: IS_TEST_ENVIRONMENT ? "2px solid #d97706" : "1px solid #ccd5df" }}>Testumgebung</a>
+              <a href={environmentEntryUrl(PRODUCTION_APP_URL)} onClick={(event) => { if (!IS_TEST_ENVIRONMENT) { event.preventDefault(); if (isFirebaseSignedIn) setHasEnteredApp(true); } }} aria-current={!IS_TEST_ENVIRONMENT ? "page" : undefined} style={{ ...compactHomeButtonStyle, textAlign: "center", padding: 14, textDecoration: "none", border: !IS_TEST_ENVIRONMENT ? "2px solid #2563eb" : "1px solid #ccd5df" }}>Richtige Version</a>
+              <a href={environmentEntryUrl(TEST_APP_URL)} onClick={(event) => { if (IS_TEST_ENVIRONMENT) { event.preventDefault(); if (isFirebaseSignedIn) setHasEnteredApp(true); } }} aria-current={IS_TEST_ENVIRONMENT ? "page" : undefined} style={{ ...compactHomeButtonStyle, textAlign: "center", padding: 14, textDecoration: "none", border: IS_TEST_ENVIRONMENT ? "2px solid #d97706" : "1px solid #ccd5df" }}>Testumgebung</a>
             </nav>
 
             {!isOnlineStorageConfigured() && (
@@ -7696,6 +7708,20 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
                 }}
               >
                 Anmeldung wird geprüft ...
+              </div>
+            ) : isFirebaseSignedIn ? (
+              <div style={{ display: "grid", gap: 12 }}>
+                <button
+                  type="button"
+                  onClick={() => setHasEnteredApp(true)}
+                  style={{ ...compactPrimaryButtonStyle, minHeight: 54, fontSize: 17 }}
+                >
+                  {IS_TEST_ENVIRONMENT ? "Testumgebung öffnen" : "Richtige Version öffnen"}
+                </button>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", color: colors.muted, fontWeight: 800, fontSize: 14 }}>
+                  <span>Angemeldet als {firebaseAuthSession?.email || "Firebase Benutzer"}</span>
+                  <button type="button" onClick={logoutFirebaseAuth} style={{ ...smallGhostButtonStyle, minHeight: 40 }}>Abmelden</button>
+                </div>
               </div>
             ) : (
               <>
@@ -8356,7 +8382,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
     return renderPublicLiveView();
   }
 
-  if (!firebaseAuthReady || !isFirebaseSignedIn) {
+  if (!firebaseAuthReady || !isFirebaseSignedIn || !hasEnteredApp) {
     return renderLoginStartScreen();
   }
 

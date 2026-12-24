@@ -8,6 +8,17 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.13.1",
+    date: "2026-12-24",
+    title: "Angemeldet bleiben (Testumgebung)",
+    items: [
+      "Anmeldung bleibt mindestens 30 Tage gespeichert und verlängert sich bei jedem Besuch",
+      "Laden des Online-Stands oder eines Backups meldet nicht mehr ab",
+      "Fehlendes Internet meldet nicht mehr ab",
+      "Beim Aufrufen der Seite erscheint immer zuerst die Auswahl Testumgebung / Richtige Version",
+    ],
+  },
+  {
     version: "v1.13.0",
     date: "2026-12-20",
     title: "Neues iPad-Design (Testumgebung)",
