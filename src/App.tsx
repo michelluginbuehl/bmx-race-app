@@ -10436,7 +10436,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
                   Speichern
                 </button>
                 <nav aria-label="Rennablauf" style={{ flex: "1 1 320px", display: "flex", justifyContent: "center", gap: 6, flexWrap: "wrap" }}>
-                  {steps.map((step, index) => (
+                  {steps.map((step) => (
                     <span
                       key={step.label}
                       aria-current={step.current ? "step" : undefined}
@@ -10453,8 +10453,13 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
                         whiteSpace: "nowrap",
                       }}
                     >
-                      {step.done ? "✓ " : `${index + 1} `}{step.label}
-                      {step.label === "Motos" && heatsCreated && !finalsCreated ? ` · ${completeCount}/${flowEntries.length}` : ""}
+                      {step.done ? "✓ " : ""}{step.label}
+                      {step.label === "Motos" && heatsCreated && !finalsCreated
+                        ? `: ${motoEntries.filter((entry) => isCompleteRaceEntry(entry.startList, entry.result)).length} von ${motoEntries.length} Läufen`
+                        : ""}
+                      {step.label === "Finals" && finalsCreated && !raceClosed
+                        ? `: ${flowEntries.filter((entry) => entry.type === "final" && isCompleteRaceEntry(entry.startList, entry.result)).length} von ${flowEntries.filter((entry) => entry.type === "final").length} Läufen`
+                        : ""}
                     </span>
                   ))}
                 </nav>

@@ -1,6 +1,6 @@
-export const APP_VERSION = "v1.15.0";
+export const APP_VERSION = "v1.15.1";
 export const APP_NAME = "BMX Race Manager";
-export const APP_CHANGE_NOTE = "Eigene Dialoge statt Browser-Pop-ups";
+export const APP_CHANGE_NOTE = "Ablaufleiste ohne Schrittnummern, Fortschritt ausgeschrieben";
 
 export const DATA_SCHEMA_VERSION = 8;
 export const BACKUP_VERSION = 2;

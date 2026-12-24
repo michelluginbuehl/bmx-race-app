@@ -8,6 +8,15 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.15.1",
+    date: "2026-12-24",
+    title: "Ablaufleiste verständlicher (Testumgebung)",
+    items: [
+      "Keine Schrittnummern mehr vor Teilnehmer, Motos, Finals und Abschluss",
+      "Fortschritt ausgeschrieben, z. B. «Motos: 1 von 21 Läufen» und «Finals: 2 von 4 Läufen»",
+    ],
+  },
+  {
     version: "v1.15.0",
     date: "2026-12-24",
     title: "Eigene Dialoge statt Browser-Pop-ups (Testumgebung)",
