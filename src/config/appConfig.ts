@@ -1,6 +1,6 @@
-export const APP_VERSION = "v1.14.3";
+export const APP_VERSION = "v1.14.4";
 export const APP_NAME = "BMX Race Manager";
-export const APP_CHANGE_NOTE = "DNF im Final bleibt im richtigen Final rangiert";
+export const APP_CHANGE_NOTE = "Neue DNS-Regeln für Vorläufe und Finals";
 
 export const DATA_SCHEMA_VERSION = 8;
 export const BACKUP_VERSION = 2;

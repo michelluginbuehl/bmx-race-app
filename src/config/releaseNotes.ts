@@ -8,6 +8,17 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.14.4",
+    date: "2026-12-24",
+    title: "Neue DNS-Regeln für Vorläufe und Finals (Testumgebung)",
+    items: [
+      "Wer in den Vorläufen zweimal oder öfter DNS hat, scheidet aus: keine Finals, kein Rang, keine Punkte",
+      "Wer im Final nicht startet, erhält den letzten Rang dieses Finals und die zugehörigen Punkte, zum Beispiel Rang 8 im vollen A-Final",
+      "Wer im Halbfinal nicht startet, ist dort Letzter und kommt in den B-Final",
+      "Bereits erstellte Finals und Gesamtwertungen müssen neu erstellt werden, damit die Regeln dort gelten",
+    ],
+  },
+  {
     version: "v1.14.3",
     date: "2026-12-24",
     title: "Rangliste bei DNF im Final korrigiert (Testumgebung)",

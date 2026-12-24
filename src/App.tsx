@@ -17,7 +17,7 @@ import { FirebaseSessionRejectedError, getValidFirebaseAuthSession, refreshFireb
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
-import { shouldIncludePreliminaryRankingRow, sortFinalRankingRows, sortRaceResultRows } from "./utils/raceRanking";
+import { getExcludedRiderIds, shouldIncludePreliminaryRankingRow, sortFinalRankingRows, sortRaceResultRows } from "./utils/raceRanking";
 import { DUMMY_RACE_LOCATION, DUMMY_RACE_NAME, createDummyRiders } from "./utils/dummyRace";
 
 const ROW_HEIGHT = 30;
@@ -2173,6 +2173,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
     if (race === selectedRace && key === "heats") return heats;
     if (race === selectedRace && key === "finals") return finals;
     if (race === selectedRace && key === "final_results") return finalResults;
+    if (race === selectedRace && key === "results") return results;
     try {
       return JSON.parse(appStorage.getItem(getRaceStorageKey(race, key)) || JSON.stringify(fallback));
     } catch {
@@ -3217,8 +3218,6 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
       .filter(([, count]) => count > MAX_RIDERS_PER_RACE_CATEGORY)
       .map(([category, count]) => ({ category, count }));
 
-  const hasDnsStatus = (row: any) => String(row?.status || "").toUpperCase() === "DNS";
-
   const createStartListRows = (rows: any[]) =>
     (rows || []).map((row: any, index: number) => ({
       ...row,
@@ -3243,9 +3242,6 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
 
   const isSemifinalProgram = (rounds: Record<string, any[]> | undefined) =>
     !!rounds?.["Halbfinal 1"] || !!rounds?.["Halbfinal 2"];
-
-  const sortSemiFinalRowsForQualification = (rows: any[]) =>
-    sortRaceResultRows((rows || []).filter((row: any) => !hasDnsStatus(row)));
 
   const getCombinedFinalRanking = (finalCategory: string) => {
     const combined: any[] = [];
@@ -4312,8 +4308,8 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
         return;
       }
 
-      const semi1Sorted = sortSemiFinalRowsForQualification(semi1Results);
-      const semi2Sorted = sortSemiFinalRowsForQualification(semi2Results);
+      const semi1Sorted = sortRaceResultRows(semi1Results);
+      const semi2Sorted = sortRaceResultRows(semi2Results);
       const aFinalRows = createStartListRows([
         ...semi1Sorted.slice(0, 4),
         ...semi2Sorted.slice(0, 4),
@@ -5429,6 +5425,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
 
   const buildFinalCategoryRanking = (cat: string, useManualOrder = true) => {
     const roundOrder = RACE_RANKING_ROUND_ORDER;
+    const excludedRiderIds = getExcludedRiderIds(results);
     const ranking: any[] = [];
     let globalRank = 1;
 
@@ -5436,7 +5433,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       const finalCategory = getEffectiveFinalCategory(cat);
       const saved = finalResults[`${finalCategory}_${roundName}`] || [];
       saved.forEach((r: any) => {
-        if (hasDnsStatus(r)) return;
+        if (excludedRiderIds.has(String(r.riderId))) return;
         const preliminary = getRanking(cat).find(
           (x: any) => String(x.riderId) === String(r.riderId),
         ) as any;
@@ -6097,6 +6094,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     savedFinalOrder: Record<string, string[]>,
   ) => {
     const roundOrder = RACE_RANKING_ROUND_ORDER;
+    const excludedRiderIds = getExcludedRiderIds(getStoredRaceData(race, "results", {}));
     const ranking: any[] = [];
     let globalRank = 1;
 
@@ -6107,7 +6105,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
         if (getRoundNameFromFinalResultKey(key) !== roundName) return;
         const value = Array.isArray(parsedFinalResults[key]) ? parsedFinalResults[key] : [];
         value.forEach((entry: any) => {
-          if (hasDnsStatus(entry)) return;
+          if (excludedRiderIds.has(String(entry.riderId))) return;
           const riderData = allRiders.find((x: any) => String(x.id) === String(entry.riderId));
           const originalCategory = riderData?.category || entry.originalCategory || entry.category || "";
           if (originalCategory !== category) return;
@@ -9140,9 +9138,10 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
               <li>Pro Kategorie oder zusammengelegter Laufgruppe sind maximal {MAX_RIDERS_PER_RACE_CATEGORY} Teilnehmer erlaubt.</li>
               <li>Die App erstellt grundsätzlich 3 Motos. Pro Laufgruppe sind maximal 8 Fahrer vorgesehen.</li>
               <li>In den Motos werden eingegebene Ränge als Rangpunkte gezählt: 1. Platz = 1 Punkt, 2. Platz = 2 Punkte usw.</li>
-              <li>DNF zählt in den Motos mit 10 Punkten, DSQ mit 50 Punkten.</li>
+              <li>DNF und DNS zählen in den Motos mit 10 Punkten, DSQ mit 50 Punkten.</li>
+              <li>Wer in den Vorläufen zweimal oder öfter DNS hat, scheidet aus: keine Finals, kein Rang, keine Gesamtwertungspunkte für dieses Rennen.</li>
               <li>DNF in einem Final bleibt rangiert: hinter den Fahrern im Ziel desselben Finals, aber vor dem nächsten Final (A vor B vor C vor D).</li>
-              <li>DNS in einem Final-/Endresultat wird nicht in der Race-Rangliste geführt und erhält keine Gesamtwertungspunkte für dieses Rennen.</li>
+              <li>DNS in einem Final ergibt den letzten Rang dieses Finals (hinter DNF) und die zugehörigen Gesamtwertungspunkte. DNS im Halbfinal ergibt den letzten Platz des Halbfinals, der Fahrer kommt in den B-Final.</li>
               <li>Ab 20 Teilnehmern gehen die besten 16 Fahrer nach den Motos in zwei Halbfinals.</li>
               <li>Aus den Halbfinals kommen die besten 4 Fahrer pro Halbfinal in den A-Final; die restlichen gewerteten Fahrer kommen in den B-Final.</li>
               <li>C- und D-Finals werden bei Halbfinal-Kategorien erst freigeschaltet, wenn die Halbfinalresultate vollständig erfasst sind und die Finals freigeschaltet werden.</li>
@@ -9164,7 +9163,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
                 </React.Fragment>
               ))}
             </div>
-            <div style={{ ...helperTextStyle, marginTop: 10 }}>Ab Rang 10 wird die Punktzahl nach der hinterlegten Formel weiter reduziert. DNS wird nicht gewertet.</div>
+            <div style={{ ...helperTextStyle, marginTop: 10 }}>Ab Rang 10 wird die Punktzahl nach der hinterlegten Formel weiter reduziert.</div>
           </div>
         </div>
 
