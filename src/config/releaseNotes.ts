@@ -8,6 +8,16 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.13.2",
+    date: "2026-12-24",
+    title: "Testrennen mit Dummy-Fahrern (Testumgebung)",
+    items: [
+      "Neuer Knopf auf dem Dashboard erstellt eine Rennserie mit 46 erfundenen Fahrern",
+      "Drei Kategorien mit 7, 15 und 23 Fahrern sowie ein Cruiser-Fahrer, für alle 4 Races eingeteilt",
+      "Bestehende Rennen bleiben unverändert",
+    ],
+  },
+  {
     version: "v1.13.1",
     date: "2026-12-24",
     title: "Angemeldet bleiben (Testumgebung)",

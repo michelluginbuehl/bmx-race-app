@@ -16,6 +16,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import { shouldIncludePreliminaryRankingRow } from "./utils/raceRanking";
+import { DUMMY_RACE_LOCATION, DUMMY_RACE_NAME, createDummyRiders } from "./utils/dummyRace";
 
 const ROW_HEIGHT = 30;
 const BOX_MIN_HEIGHT = 8 * ROW_HEIGHT + 34;
@@ -196,6 +197,7 @@ export default function App() {
   const [globalSearch, setGlobalSearch] = useState("");
   const [eventSearch, setEventSearch] = useState("");
   const [showEventCreateChoice, setShowEventCreateChoice] = useState(false);
+  const [dummyRaceCreating, setDummyRaceCreating] = useState(false);
   const [showArchivedEvents, setShowArchivedEvents] = useState(false);
   const [eventParticipantSearch, setEventParticipantSearch] = useState("");
   const [eventParticipantCategoryFilter, setEventParticipantCategoryFilter] = useState("all");
@@ -818,6 +820,43 @@ export default function App() {
     const nextEvents = [...managedEvents, nextEvent];
     saveManagedEvents(nextEvents);
     openManagedEvent(nextEvent);
+  };
+
+  const createDummyTestRace = async () => {
+    if (!IS_TEST_ENVIRONMENT || dummyRaceCreating) return;
+    setDummyRaceCreating(true);
+    try {
+      const now = new Date();
+      const usedNames = new Set(managedEvents.map((event) => event.name));
+      let name = DUMMY_RACE_NAME;
+      for (let number = 2; usedNames.has(name); number += 1) name = `${DUMMY_RACE_NAME} ${number}`;
+      const createdAt = now.toISOString();
+      const nextEvent: ManagedEvent = { id: crypto.randomUUID(), type: "series", name, year: now.getFullYear(), createdAt, updatedAt: createdAt, dataVersion: DATA_SCHEMA_VERSION };
+      const dummyRaces = RACES.slice(0, 4);
+
+      initializeManagedEventStorage(nextEvent);
+      // Ort und Datum sind Pflicht für «Motos erstellen» und werden deshalb gleich ausgefüllt.
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      dummyRaces.forEach((race) => {
+        const racePrefix = `bmx_${race.toLowerCase().replace(/\s+/g, "_")}`;
+        writeInitialEventValue(nextEvent.id, `${racePrefix}_event_location`, DUMMY_RACE_LOCATION);
+        writeInitialEventValue(nextEvent.id, `${racePrefix}_event_date`, today);
+      });
+      await db.table("riders").bulkAdd(
+        createDummyRiders(nextEvent.year).map((rider) => ({
+          ...rider,
+          id: crypto.randomUUID(),
+          eventId: nextEvent.id,
+          ...Object.fromEntries(RACES.map((race) => [raceKeyMap[race], dummyRaces.includes(race)])),
+        })),
+      );
+      saveManagedEvents([...managedEvents, nextEvent]);
+      await openManagedEvent(nextEvent);
+    } catch (error: any) {
+      window.alert(`Testrennen konnte nicht erstellt werden: ${error?.message || "Unbekannter Fehler"}`);
+    } finally {
+      setDummyRaceCreating(false);
+    }
   };
 
   const renameManagedEvent = (event: ManagedEvent) => {
@@ -8397,6 +8436,9 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
           <h2 style={sectionTitleStyle}>Dashboard</h2>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
             <button onClick={() => setShowEventCreateChoice((open) => !open)} style={mainButtonStyle}>Rennen / Rennserie erstellen</button>
+            {IS_TEST_ENVIRONMENT && (
+              <button onClick={() => void createDummyTestRace()} disabled={dummyRaceCreating} style={secondaryButtonStyle}>Testrennen mit Dummy-Fahrern</button>
+            )}
             <button onClick={() => setAppShellView("masterParticipants")} style={secondaryButtonStyle}>Teilnehmer</button>
             <div style={{ marginLeft: "auto", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <button onClick={() => setAppShellView("guide")} style={smallGhostButtonStyle}>Anleitung</button>

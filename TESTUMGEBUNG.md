@@ -5,7 +5,7 @@ Richtige Version: https://bmx-race-app.vercel.app
 
 Die Vorschau verlangt zuerst den bestehenden Vercel-Zugang und danach den bisherigen Firebase-App-Login. Nur die hinterlegte Firebase-UID von Michel darf Testdaten lesen und ändern. Auch ein direkter Aufruf von `#live` verlangt diesen Login. Die App-Anmeldung bleibt gespeichert (LocalStorage und ein HttpOnly-Cookie über `api/session.js`, 90 Tage ab dem letzten Besuch). Neu anmelden muss man sich nur nach dem Abmelden oder wenn Firebase die Anmeldung ablehnt. Beim Aufrufen der Seite erscheint immer zuerst die Auswahl der Version. Die Vercel-Anmeldung vor der Vorschau läuft unabhängig davon ab.
 
-Die Testumgebung startet mit eigenen, leeren Daten. Ein Testrennen erstellen und über die vorhandene Live-Funktion in die **private** Test-Zuschaueransicht übernehmen. Im gelben Hinweis steht der Zugang zur Test-Zuschaueransicht. Ein Link zur Test-Zuschaueransicht gibt anderen Personen keinen Zugriff.
+Die Testumgebung startet mit eigenen, leeren Daten. Ein Testrennen erstellen (auf dem Dashboard legt „Testrennen mit Dummy-Fahrern“ eine Serie mit 7, 15 und 23 Fahrern und einem Cruiser an) und über die vorhandene Live-Funktion in die **private** Test-Zuschaueransicht übernehmen. Im gelben Hinweis steht der Zugang zur Test-Zuschaueransicht. Ein Link zur Test-Zuschaueransicht gibt anderen Personen keinen Zugriff.
 
 ## Getrennte Daten
 
