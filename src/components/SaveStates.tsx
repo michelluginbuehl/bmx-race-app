@@ -215,20 +215,26 @@ export function SaveStateList({ items, latest, formatDateTime, onLoad, onDelete 
     { key: "manual" as const, label: `Manuell (${manualCount})` },
     { key: "auto" as const, label: `Automatisch (${items.length - manualCount})` },
   ];
-  const rowStyle: React.CSSProperties = {
+  const tileStyle: React.CSSProperties = {
     display: "flex",
-    flexWrap: "wrap",
-    gap: 12,
-    alignItems: "center",
-    justifyContent: "space-between",
+    flexDirection: "column",
+    gap: 6,
+    minWidth: 0,
+    minHeight: 200,
+    boxSizing: "border-box",
     border: "1px solid #e4e7ec",
-    borderRadius: 14,
+    borderRadius: 16,
     padding: 14,
     background: "#fff",
   };
+  const tileButtonStyle: React.CSSProperties = { ...buttonStyle, width: "100%", minHeight: 44, padding: "0 8px" };
   const badge = (kind: string) => (
-    <span style={{ padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 800, whiteSpace: "nowrap", background: kind === "manual" ? "#eff6ff" : "#f2f4f7", color: kind === "manual" ? "#1d4ed8" : "#475467" }}>{kindLabel(kind)}</span>
+    <span style={{ alignSelf: "flex-start", padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 800, background: kind === "manual" ? "#eff6ff" : "#f2f4f7", color: kind === "manual" ? "#1d4ed8" : "#475467" }}>{kindLabel(kind)}</span>
   );
+  const dateHeading = (text: string) => <strong style={{ fontSize: 20, lineHeight: 1.2 }}>{text}</strong>;
+  const noteStyle: React.CSSProperties = { flex: 1, fontSize: 15, lineHeight: 1.35, whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
+  const showLatest = filter !== "manual" && Boolean(latest?.exists);
+  const formatDay = (iso?: string) => formatDateTime(iso).split(",")[0];
 
   return (
     <div>
@@ -237,38 +243,30 @@ export function SaveStateList({ items, latest, formatDateTime, onLoad, onDelete 
           <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)} style={filter === key ? { ...primaryStyle, minHeight: 44 } : { ...buttonStyle, minHeight: 44 }}>{label}</button>
         ))}
       </div>
-      <div style={{ display: "grid", gap: 10 }}>
-        {filter !== "manual" && latest?.exists && (
-          <div style={{ ...rowStyle, background: "#ecfdf3", borderColor: "#abefc6" }}>
-            <div style={{ flex: "1 1 260px", minWidth: 0 }}>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}><strong>Letzter automatischer Stand</strong>{badge("auto")}</div>
-              <div style={{ ...mutedStyle, marginTop: 4 }}>Gespeichert: {formatDateTime(latest.updatedAt)}{latest.savedByDevice ? ` · ${latest.savedByDevice}` : ""}</div>
-            </div>
-            <button type="button" onClick={() => onLoad({ type: "latest", updatedAt: latest.updatedAt, savedByDevice: latest.savedByDevice })} style={buttonStyle}>Laden</button>
+      <div className="bmx-save-state-grid">
+        {showLatest && latest && (
+          <div style={{ ...tileStyle, background: "#ecfdf3", borderColor: "#abefc6" }}>
+            {dateHeading(formatDay(latest.updatedAt))}
+            {badge("auto")}
+            <div style={noteStyle}>Letzter automatischer Stand</div>
+            <div style={{ ...mutedStyle, fontSize: 12 }}>Gespeichert {formatDateTime(latest.updatedAt)}</div>
+            <button type="button" onClick={() => onLoad({ type: "latest", updatedAt: latest.updatedAt, savedByDevice: latest.savedByDevice })} style={tileButtonStyle}>Laden</button>
           </div>
         )}
         {visible.map((item) => (
-          <div key={item.id} style={rowStyle}>
-            <div style={{ flex: "1 1 260px", minWidth: 0 }}>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                <strong style={{ overflowWrap: "anywhere" }}>{item.label}{item.raceDate ? ` · ${formatDate(item.raceDate)}` : ""}</strong>
-                {badge(item.kind)}
-              </div>
-              {item.note && <div style={{ marginTop: 4, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.note}</div>}
-              <div style={{ ...mutedStyle, marginTop: 4 }}>
-                Gespeichert: {formatDateTime(item.createdAt)}{item.savedByDevice ? ` · ${item.savedByDevice}` : ""} · {item.riderCount ?? "?"} Teilnehmer-Einträge
-              </div>
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" onClick={() => onLoad({ type: "saved", item })} style={buttonStyle}>Laden</button>
-              <button type="button" onClick={() => onDelete(item)} style={{ ...buttonStyle, color: "#b42318", borderColor: "#fecdca" }}>Löschen</button>
-            </div>
+          <div key={item.id} style={tileStyle}>
+            {dateHeading(formatDate(item.raceDate) || formatDay(item.createdAt))}
+            {badge(item.kind)}
+            <div style={noteStyle}>{item.note || <span style={{ color: "#667085" }}>{item.kind === "manual" ? "Keine Bemerkung" : "Automatisch gespeichert"}</span>}</div>
+            <div style={{ ...mutedStyle, fontSize: 12, overflowWrap: "anywhere" }}>{item.label}<br />Gespeichert {formatDateTime(item.createdAt)}</div>
+            <button type="button" onClick={() => onLoad({ type: "saved", item })} style={tileButtonStyle}>Laden</button>
+            <button type="button" onClick={() => onDelete(item)} style={{ ...tileButtonStyle, color: "#b42318", borderColor: "#fecdca" }}>Löschen</button>
           </div>
         ))}
-        {visible.length === 0 && !(filter !== "manual" && latest?.exists) && (
-          <div style={{ ...rowStyle, borderStyle: "dashed", color: "#475467" }}>Noch keine Speicherstände vorhanden.</div>
-        )}
       </div>
+      {visible.length === 0 && !showLatest && (
+        <div style={{ padding: 14, borderRadius: 14, border: "1px dashed #d0d5dd", color: "#475467" }}>Noch keine Speicherstände vorhanden.</div>
+      )}
       <p style={mutedStyle}>Manuelle Speicherstände bleiben, bis du sie löschst. Von den automatischen bleiben die neusten {MAX_AUTO_SAVE_STATES}.</p>
     </div>
   );

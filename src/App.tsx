@@ -5070,6 +5070,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
         setAppShellView("events");
         setViewMode("dashboard");
       }}
+      onVersionSelectionClick={isFirebaseSignedIn && (hasEnteredApp || isPublicLiveView) ? () => void goToVersionSelection() : undefined}
       colors={colors}
     />
     </>
@@ -6623,6 +6624,19 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       setBusyMessage("");
     }
     await exportBackup(reason);
+  };
+
+  // Zurück zur Auswahl Testumgebung / Richtige Version. Die Anmeldung bleibt bestehen.
+  const goToVersionSelection = async () => {
+    await saveBeforeLeavingRace();
+    if (isPublicLiveView) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      setIsPublicLiveView(false);
+    }
+    setAppShellView("events");
+    setViewMode("dashboard");
+    setHasEnteredApp(false);
+    window.scrollTo({ top: 0 });
   };
 
   const saveBeforeLeavingRace = async () => {
@@ -9596,7 +9610,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
               onClick={() => setViewMode("dashboard")}
               style={{ ...secondaryButtonStyle, minHeight: 48, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "10px 8px" }}
             >
-              Home
+              Rennübersicht
             </button>
             <button style={{ ...activeRaceButtonStyle, minHeight: 48, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "10px 8px" }}>Gesamtwertung</button>
             <button onClick={createOverallRanking} disabled={overallLocked} style={overallLocked ? { ...disabledButtonStyle, minHeight: 48, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "10px 8px" } : { ...mainButtonStyle, minHeight: 48, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "10px 8px" }}>
@@ -9779,7 +9793,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
               onClick={() => setViewMode("dashboard")}
               style={{ ...homeButtonStyle, minHeight: 52, padding: "10px 18px" }}
             >
-              Home
+              Rennübersicht
             </button>
             {activeRaces.map((race) => (
               <button
@@ -10407,7 +10421,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
           return (
             <div style={{ position: "sticky", top: 0, zIndex: 20, marginBottom: 18, borderRadius: "0 0 18px 18px", overflow: "visible", boxShadow: "0 8px 20px rgba(16,24,40,0.12)" }}>
               <div style={{ background: "rgba(255,255,255,0.97)", backdropFilter: "blur(8px)", padding: 10, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, borderBottom: "1px solid #e4e7ec" }}>
-                <button type="button" onClick={() => setViewMode("dashboard")} style={barButtonStyle}>Home</button>
+                <button type="button" onClick={() => setViewMode("dashboard")} style={barButtonStyle}>Rennübersicht</button>
                 <button
                   type="button"
                   onClick={() => setShowSaveDialog(true)}

@@ -99,6 +99,31 @@ input:focus, select:focus, textarea:focus {
   justify-content: flex-start;
 }
 
+.bmx-ios-header-selection {
+  flex: 0 0 auto;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 12px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.bmx-save-state-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .bmx-save-state-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .bmx-ios-header-logo {
   display: block;
   width: min(560px, 70vw);

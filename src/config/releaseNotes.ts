@@ -8,6 +8,16 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.14.1",
+    date: "2026-12-24",
+    title: "Speicherstände als Kacheln und Home-Knopf (Testumgebung)",
+    items: [
+      "Speicherstände erscheinen als Kacheln, vier nebeneinander, auf dem Handy zwei",
+      "Home-Knopf oben auf allen Seiten führt zur Auswahl Testumgebung / Richtige Version",
+      "Der bisherige Knopf «Home» im Rennen heisst jetzt «Rennübersicht»",
+    ],
+  },
+  {
     version: "v1.14.0",
     date: "2026-12-24",
     title: "Speicherstände online speichern und laden (Testumgebung)",
