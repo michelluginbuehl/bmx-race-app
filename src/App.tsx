@@ -6,10 +6,12 @@ import { generateCategoryHeats, generateFinals } from "./race";
 import HeatInput from "./components/HeatInput";
 import AppHeader from "./components/AppHeader";
 import ReleaseNotes from "./components/ReleaseNotes";
+import { BusyOverlay, LoadStateDialog, SaveStateDialog, SaveStateList, type LoadScope, type LoadTarget } from "./components/SaveStates";
 import { APP_CHANGE_NOTE, APP_NAME, APP_VERSION, DATA_SCHEMA_VERSION, STORAGE_KEYS } from "./config/appConfig";
 import { appStorage, encodeStorageValue } from "./utils/storage";
 import { createBackupEnvelope, getBackupSummary, normalizeManagedEventsForSchema, validateBackupStructure } from "./utils/backup";
-import { createOnlineBackup, deactivatePublicLiveRace, getOnlineAppStateStatus, isOnlineStorageConfigured, listOnlineBackups, loadOnlineAppState, loadOnlineBackup, loadPublicLiveRace, loadPublicLiveRaceMeta, publishPublicLiveRace, saveOnlineAppState, setOnlineStorageAuthToken, type OnlineBackupListItem, type OnlineStorageStatus, type PublicLiveRaceMeta, type PublicLiveRacePayload } from "./utils/onlineStorage";
+import { createOnlineBackup, deactivatePublicLiveRace, deleteOnlineBackup, getOnlineAppStateStatus, isOnlineStorageConfigured, listOnlineBackups, loadOnlineAppState, loadOnlineBackup, loadPublicLiveRace, loadPublicLiveRaceMeta, publishPublicLiveRace, saveOnlineAppState, setOnlineStorageAuthToken, type OnlineBackupListItem, type OnlineStorageStatus, type PublicLiveRaceMeta, type PublicLiveRacePayload } from "./utils/onlineStorage";
+import { AUTO_SAVE_INTERVAL_MS, AUTO_SAVE_STATE_INTERVAL_MS, backupContainsEvent, getSaveStateFingerprint, mergeEventFromBackup, type SaveStateDetails } from "./utils/saveStates";
 import { clearStartScreenSkip, environmentEntryUrl, reloadWithoutStartScreen, shouldSkipStartScreen } from "./utils/startScreen";
 import { FirebaseSessionRejectedError, getValidFirebaseAuthSession, refreshFirebaseAuthSession, signInWithFirebaseEmailPassword, signOutFirebaseAuth, type FirebaseAuthSession } from "./utils/onlineAuth";
 import jsPDF from "jspdf";
@@ -85,6 +87,13 @@ const PLAUSCH_CATEGORIES = ["Plausch 1", "Plausch 2", "Plausch 3"] as const;
 const SPECIAL_CATEGORY_OPTIONS = [...PLAUSCH_CATEGORIES, CRUISER_CATEGORY] as const;
 const BOYS_16_PLUS_CATEGORY = "Boys 16+ / Girls 17+";
 const EVENT_LIST_KEY = STORAGE_KEYS.managedEvents;
+// Gelten für dieses Gerät und nicht für ein Rennen. Sie gehören deshalb nicht in Speicherstände und bleiben beim Laden erhalten.
+const DEVICE_NAME_KEY = "bmx_device_name";
+const DEVICE_ONLINE_SAVE_AT_KEY = "bmx_device_online_save_at";
+const DEVICE_SAVED_FINGERPRINT_KEY = "bmx_device_saved_fingerprint";
+const DEVICE_AUTO_STATE_KEY = "bmx_device_auto_save_state";
+const DEVICE_KEYS: string[] = [DEVICE_NAME_KEY, DEVICE_ONLINE_SAVE_AT_KEY, DEVICE_SAVED_FINGERPRINT_KEY, DEVICE_AUTO_STATE_KEY, STORAGE_KEYS.duplicateOkKeys];
+const SAFETY_SAVE_TIMEOUT_MS = 10_000;
 const MAX_RIDERS_PER_RACE_CATEGORY = 32;
 const SEMIFINAL_MIN_RIDERS = 20;
 const FINAL_DISPLAY_ROUND_ORDER = [
@@ -154,12 +163,17 @@ const getPublicLiveRefreshSeconds = (liveRace: any, meta?: PublicLiveRaceMeta | 
 };
 
 
+const toDateInputValue = (value: string | Date) => {
+  if (value instanceof Date) return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+};
+
 export default function App() {
   const [selectedRace, setSelectedRace] = useState<RaceName>("Race 1");
   const [viewMode, setViewMode] = useState<
     "dashboard" | "participants" | "race" | "overall"
   >("dashboard");
-  const [appShellView, setAppShellView] = useState<"events" | "manager" | "history" | "masterParticipants" | "guide" | "regulations" | "dataCheck">("events");
+  const [appShellView, setAppShellView] = useState<"events" | "manager" | "history" | "masterParticipants" | "guide" | "regulations" | "dataCheck" | "saveStates">("events");
   const [managedEvents, setManagedEvents] = useState<ManagedEvent[]>([]);
   const [currentEventId, setCurrentEventId] = useState<string>("");
 
@@ -235,13 +249,18 @@ export default function App() {
   const [eventLogo, setEventLogo] = useState<string>("");
   const [backupMessage, setBackupMessage] = useState("");
   const [onlineStorageMessage, setOnlineStorageMessage] = useState("");
-  const [lastOnlineSaveAt, setLastOnlineSaveAt] = useState("");
+  const [lastOnlineSaveAt, setLastOnlineSaveAt] = useState(() => appStorage.getItem(DEVICE_ONLINE_SAVE_AT_KEY) || "");
   const [onlineStatus, setOnlineStatus] = useState<OnlineStorageStatus | null>(null);
-  const [onlineStatusCheckedAt, setOnlineStatusCheckedAt] = useState("");
   const [onlineBackups, setOnlineBackups] = useState<OnlineBackupListItem[]>([]);
-  const [selectedOnlineBackupId, setSelectedOnlineBackupId] = useState("");
+  const [showSaveDialog, setShowSaveDialog] = useState(false);
+  const [loadTarget, setLoadTarget] = useState<LoadTarget | null>(null);
+  const [busyMessage, setBusyMessage] = useState("");
+  const [autoSaveMessage, setAutoSaveMessage] = useState("");
+  const autoSaveCallbackRef = useRef<() => Promise<void>>(async () => undefined);
+  const autoSaveInProgressRef = useRef(false);
+  const restoreInProgressRef = useRef(false);
+  const changeCounterRef = useRef(0);
   const [onlineStatusLoading, setOnlineStatusLoading] = useState(false);
-  const [showAdvancedStorageOptions, setShowAdvancedStorageOptions] = useState(false);
   const [firebaseAuthSession, setFirebaseAuthSession] = useState<FirebaseAuthSession | null>(null);
   const [firebaseAuthEmail, setFirebaseAuthEmail] = useState("");
   const [firebaseAuthPassword, setFirebaseAuthPassword] = useState("");
@@ -271,7 +290,7 @@ export default function App() {
   const publicLiveTvMode = false;
   const publicLiveMobile = publicLiveViewportWidth <= 720;
   const publicLiveNarrow = publicLiveViewportWidth <= 960;
-  const [deviceName, setDeviceName] = useState(() => appStorage.getItem("bmx_device_name") || "");
+  const [deviceName, setDeviceName] = useState(() => appStorage.getItem(DEVICE_NAME_KEY) || "");
   const [saveConflictMessage, setSaveConflictMessage] = useState("");
   const [adminLiveRace, setAdminLiveRace] = useState<PublicLiveRacePayload | null>(null);
   const [liveRaceMessage, setLiveRaceMessage] = useState("");
@@ -364,7 +383,7 @@ export default function App() {
 
   useEffect(() => {
     if (!deviceName.trim()) return;
-    appStorage.setItem("bmx_device_name", deviceName.trim());
+    appStorage.setItem(DEVICE_NAME_KEY, deviceName.trim());
   }, [deviceName]);
 
 
@@ -908,7 +927,7 @@ export default function App() {
     }
 
     try {
-      await exportBackup(`Sicherheitsbackup vor Löschen von ${eventName}`);
+      await createSafetySaveState(`Sicherheitsbackup vor Löschen von ${eventName}`);
     } catch (error: any) {
       if (!window.confirm(`Das automatische Backup konnte nicht erstellt werden. Trotzdem löschen?\n\nFehler: ${error?.message || "Unbekannter Fehler"}`)) return;
     }
@@ -986,10 +1005,7 @@ export default function App() {
   };
 
   const openManagedEvent = async (event: ManagedEvent) => {
-    if (currentEventId && initialLoaded && hasUnsavedChanges) {
-      const saved = await saveOnlineFullAppState();
-      if (!saved) return;
-    }
+    await saveBeforeLeavingRace();
     setInitialLoaded(false);
     resetCurrentEventState();
     setCurrentEventId(event.id);
@@ -1202,7 +1218,7 @@ export default function App() {
 
   const repairDataIntegrity = async () => {
     if (!window.confirm("Daten automatisch reparieren? Vorher wird ein vollständiges Backup erstellt.")) return;
-    await exportBackup("Sicherheitsbackup vor Datenreparatur");
+    await createSafetySaveState("Sicherheitsbackup vor Datenreparatur");
     try {
       const events = getRawManagedEvents();
       const eventIds = new Set(events.map((event) => String(event.id || "")).filter(Boolean));
@@ -1372,7 +1388,7 @@ export default function App() {
       : `${name} endgültig löschen? Der Teilnehmer wird sofort aus der Hauptdatenbank entfernt.`;
     if (!window.confirm(message)) return;
 
-    await exportBackup("Sicherheitsbackup vor Teilnehmer-Löschen");
+    await createSafetySaveState("Sicherheitsbackup vor Teilnehmer-Löschen");
 
     const all = (await db.table("riders").toArray()).map(normalizeRider);
     const key = getMasterParticipantKey(participant.raw || participant);
@@ -1471,7 +1487,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
       )
     ) return;
 
-    await exportBackup("Sicherheitsbackup vor vollständiger Teilnehmer-Löschung");
+    await createSafetySaveState("Sicherheitsbackup vor vollständiger Teilnehmer-Löschung");
     await clearAllParticipantRowsAndRaceData();
     setSelectedMasterParticipant(null);
     setEditingRider(null);
@@ -2471,7 +2487,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
       const newCount = preparedRows.length - updateCount;
       if (!window.confirm(`Teilnehmer aus Excel importieren?\n\nDatei: ${file.name}\nAktualisieren: ${updateCount}\nNeu anlegen: ${newCount}\n\nBestehende Resultate werden nicht überschrieben. Stammdaten werden über die Teilnehmer-ID synchronisiert.`)) return;
 
-      await exportBackup("Sicherheitsbackup vor Teilnehmer-Excel-Import");
+      await createSafetySaveState("Sicherheitsbackup vor Teilnehmer-Excel-Import");
 
       let created = 0;
       let updated = 0;
@@ -2775,7 +2791,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
       setEventLogo(savedGlobalEventLogo || "");
       setBackupHistory(Array.isArray(savedBackupHistory) ? savedBackupHistory : []);
       setLastSaveAt(savedLastSaveAt || "");
-      setLastOnlineSaveAt(savedLastOnlineSaveAt || "");
+      setLastOnlineSaveAt((known) => known || savedLastOnlineSaveAt || "");
       setChangeLog(savedChangeLog || []);
       setOverallLocked(!!savedOverallLocked);
       setOverallCreatedAt(savedOverallCreatedAt || "");
@@ -2892,6 +2908,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
 
   useEffect(() => {
     if (!initialLoaded || appShellView !== "manager") return;
+    changeCounterRef.current += 1;
     setHasUnsavedChanges(true);
   }, [
     allRiders,
@@ -3076,7 +3093,7 @@ Vorher wird automatisch ein komplettes Sicherheitsbackup erstellt.`,
 
   const deleteRider = async (id: string) => {
     if (!window.confirm("Teilnehmer in den Papierkorb verschieben?")) return;
-    await exportBackup("Sicherheitsbackup vor Teilnehmer-Papierkorb");
+    await createSafetySaveState("Sicherheitsbackup vor Teilnehmer-Papierkorb");
     await db.table("riders").update(id, { deletedAt: new Date().toISOString() });
     if (editingRider?.id === id) setEditingRider(null);
     await loadMasterParticipants();
@@ -3094,7 +3111,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
       )
     )
       return;
-    await exportBackup("Sicherheitsbackup vor Teilnehmer-Löschung im Rennen");
+    await createSafetySaveState("Sicherheitsbackup vor Teilnehmer-Löschung im Rennen");
     const allBeforeDelete = (await db.table("riders").toArray()).map(normalizeRider);
     const currentIds = allBeforeDelete.filter(belongsToCurrentEvent).map((r: any) => r.id).filter(Boolean);
     if (currentIds.length > 0) await db.table("riders").bulkDelete(currentIds);
@@ -3728,7 +3745,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
         "Manuelle Rangliste starten? Bestehende Motos, Finals oder Resultate dieses Race werden erst beim Speichern der manuellen Rangliste ersetzt.",
       );
       if (!proceed) return;
-      await exportBackup("Sicherheitsbackup vor manueller Rangliste");
+      await createSafetySaveState("Sicherheitsbackup vor manueller Rangliste");
     }
 
     const categories = sortCategories(Object.keys(manualRankingGroups)).filter((cat) => (manualRankingGroups[cat] || []).length > 0);
@@ -3853,7 +3870,7 @@ Zugehörige Motos, Resultate, Finals und Gesamtwertungsdaten dieses Eintrags wer
     if (!validateSelectedRaceBeforeBuild()) return;
     if (Object.keys(heats || {}).length > 0) {
       if (!window.confirm("Motos neu erstellen? Bestehende Motos/Resultate werden überschrieben.")) return;
-      await exportBackup("Sicherheitsbackup vor Motos neu erstellen");
+      await createSafetySaveState("Sicherheitsbackup vor Motos neu erstellen");
     }
 
     const heatRiders = riders.map((r: any) => ({
@@ -4067,7 +4084,7 @@ Nur die Kategorie "${heatCategory}" wird neu eingeteilt. Bestehende Motos andere
         await loadRaceRiders();
         return;
       }
-      await exportBackup(`Sicherheitsbackup vor Nachmeldung in ${heatCategory}`);
+      await createSafetySaveState(`Sicherheitsbackup vor Nachmeldung in ${heatCategory}`);
       const rebuiltCategoryHeats = rebuildSingleHeatCategory(raceRidersAfter, heatCategory);
       setHeats(orderRecordByCategories({ ...(heats || {}), [heatCategory]: rebuiltCategoryHeats }));
     } else {
@@ -4083,7 +4100,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
           await loadRaceRiders();
           return;
         }
-        await exportBackup(`Sicherheitsbackup vor Nachmeldung in ${heatCategory}`);
+        await createSafetySaveState(`Sicherheitsbackup vor Nachmeldung in ${heatCategory}`);
       }
       const nextCategoryHeats = addRiderToExistingCategoryHeats(categoryHeats, rider, heatCategory);
       if (!nextCategoryHeats) {
@@ -4122,7 +4139,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
       )
     )
       return;
-    await exportBackup("Sicherheitsbackup vor Race-Reset");
+    await createSafetySaveState("Sicherheitsbackup vor Race-Reset");
     setRaceClosed(false);
     setHeats({});
     setResults({});
@@ -4356,7 +4373,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     }
     if (Object.keys(finals || {}).length > 0) {
       if (!window.confirm("Finals neu erstellen? Bestehende Finalresultate werden gelöscht.")) return;
-      await exportBackup("Sicherheitsbackup vor Finals neu erstellen");
+      await createSafetySaveState("Sicherheitsbackup vor Finals neu erstellen");
     }
     const all: any = {};
     const tooLargeCategories: string[] = [];
@@ -5017,6 +5034,30 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
 
   const renderAppHeader = () => (
     <>
+      {showSaveDialog && (
+        <SaveStateDialog
+          events={managedEvents.map((event) => ({
+            id: event.id,
+            name: getEventDisplayName(event),
+            races: event.type === "single" ? [] : RACES.slice(0, getManagedEventRaceCount(event.id, event.type)),
+          }))}
+          initial={appShellView === "manager"
+            ? { ...getActiveSaveStateInfo(), raceDate: toDateInputValue(eventDate) || toDateInputValue(new Date()) }
+            : { eventId: "", raceName: "", raceDate: toDateInputValue(new Date()) }}
+          onSave={saveManualState}
+          onExportFile={() => exportBackup("Manuelle Sicherung als Datei")}
+          onClose={() => setShowSaveDialog(false)}
+        />
+      )}
+      {loadTarget && (
+        <LoadStateDialog
+          target={loadTarget}
+          formatDateTime={formatDateTime}
+          onLoad={(scope) => loadSaveState(loadTarget, scope)}
+          onClose={() => setLoadTarget(null)}
+        />
+      )}
+      {busyMessage && <BusyOverlay message={busyMessage} />}
       {IS_TEST_ENVIRONMENT && <div role="status" style={{ padding: "12px 16px", borderRadius: 12, background: "#fff3cd", color: "#713f12", fontWeight: 800, marginBottom: 12 }}>
         Private Testumgebung · Eigene Testdaten · Noch nicht für Zuschauer veröffentlicht
         {isFirebaseSignedIn && <button onClick={openPublicLiveView} style={{ marginLeft: 12 }}>Test-Zuschaueransicht</button>}
@@ -5025,10 +5066,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     <AppHeader
       onHomeClick={async () => {
         if (!isFirebaseSignedIn) return;
-        if (appShellView === "manager" && currentEventId && initialLoaded && hasUnsavedChanges) {
-          const saved = await saveOnlineFullAppState();
-          if (!saved) return;
-        }
+        await saveBeforeLeavingRace();
         setAppShellView("events");
         setViewMode("dashboard");
       }}
@@ -6462,6 +6500,19 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     const ridersBackup = await db.table("riders").toArray();
     const appDataBackup = await db.table("appData").toArray();
     const eventsBackup = getRawManagedEvents();
+    // Neu angelegte Rennen haben ihre Einstellungen zuerst nur im LocalStorage, bis das jeweilige Race geöffnet wird.
+    const storedKeys = new Set(appDataBackup.map((row: any) => row.key));
+    appStorage.keys().forEach((key) => {
+      if (!key.startsWith("bmx_") || key === EVENT_LIST_KEY || DEVICE_KEYS.includes(key) || storedKeys.has(key)) return;
+      const raw = appStorage.getItem(key);
+      let value: any = raw;
+      try {
+        value = JSON.parse(raw || "");
+      } catch {
+        // Einfache Texte liegen unverändert im LocalStorage.
+      }
+      appDataBackup.push({ key, value });
+    });
 
     const backup = createBackupEnvelope({
       reason,
@@ -6488,7 +6539,7 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     );
 
     appStorage.keys().forEach((key) => {
-      if (key.startsWith("bmx_")) appStorage.removeItem(key);
+      if (key.startsWith("bmx_") && !DEVICE_KEYS.includes(key)) appStorage.removeItem(key);
     });
 
     const eventsToRestore = normalizeManagedEventsForSchema(Array.isArray(backup.managedEvents) ? backup.managedEvents : getRawManagedEvents());
@@ -6531,24 +6582,54 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     }
   };
 
-  const saveAndExportFullBackup = async () => {
-    await createNamedOnlineBackup();
+  const getActiveSaveStateInfo = () => {
+    const event = managedEvents.find((item) => item.id === currentEventId);
+    if (!event) return { eventId: "", eventName: "", raceName: "", raceDate: "" };
+    return { eventId: event.id, eventName: getEventDisplayName(event), raceName: event.type === "single" ? "" : selectedRace, raceDate: eventDate };
   };
 
-  const isLocalNewerThanOnline = (onlineIso?: string) => {
-    if (hasUnsavedChanges) return true;
-    if (!lastSaveAt || !onlineIso) return false;
-    const localTime = new Date(lastSaveAt).getTime();
-    const onlineTime = new Date(onlineIso).getTime();
-    return Number.isFinite(localTime) && Number.isFinite(onlineTime) && localTime > onlineTime;
+  const markOnlineSaved = (iso: string, fingerprint: string, changeCounter: number) => {
+    appStorage.setItem(DEVICE_ONLINE_SAVE_AT_KEY, iso);
+    appStorage.setItem(DEVICE_SAVED_FINGERPRINT_KEY, fingerprint);
+    setLastOnlineSaveAt(iso);
+    if (changeCounterRef.current === changeCounter) setHasUnsavedChanges(false);
   };
 
-  const formatPayloadSize = (size?: number) => {
-    const parsed = Number(size);
-    if (!Number.isFinite(parsed) || parsed <= 0) return "-";
-    const kiloBytes = parsed / 1024;
-    if (kiloBytes >= 1024) return `${(kiloBytes / 1024).toFixed(1)} MB`;
-    return `${Math.max(1, Math.round(kiloBytes))} KB`;
+  // Sicherung vor Löschen, Zurücksetzen usw.: online als automatischer Speicherstand, ohne Verbindung als Datei.
+  const createSafetySaveState = async (reason: string) => {
+    setBusyMessage("Sicherung wird online gespeichert ...");
+    try {
+      const upload = async () => {
+        const authSession = await ensureOnlineAuthSession(reason, false);
+        if (!authSession) return false;
+        const { backup, ridersBackup, eventsBackup } = await buildFullAppBackupEnvelope(reason);
+        const { eventId, eventName, raceName, raceDate } = getActiveSaveStateInfo();
+        const result = await createOnlineBackup(
+          backup,
+          { kind: "safety", eventId, eventName, raceName, raceDate, note: reason.replace(/^Sicherheitsbackup vor/, "Vor") },
+          { appName: APP_NAME, appVersion: APP_VERSION, riderCount: ridersBackup.length, eventCount: eventsBackup.length, savedByDevice: getEffectiveDeviceName() },
+        );
+        if (result.ok) setOnlineBackups(result.backups || []);
+        return result.ok;
+      };
+      const timeout = new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), SAFETY_SAVE_TIMEOUT_MS));
+      const savedOnline = await Promise.race([upload().catch(() => false), timeout]);
+      if (savedOnline) {
+        setBackupMessage(`Automatischer Speicherstand erstellt: ${reason}`);
+        addChangeLog(`${reason}: online gespeichert`);
+        return;
+      }
+    } finally {
+      setBusyMessage("");
+    }
+    await exportBackup(reason);
+  };
+
+  const saveBeforeLeavingRace = async () => {
+    if (appShellView !== "manager" || !currentEventId || !initialLoaded || !hasUnsavedChanges) return;
+    // Lokal ist alles gesichert. Online läuft im Hintergrund, damit ohne Internet niemand im Rennen festhängt.
+    await saveCurrentState();
+    void autoSaveCallbackRef.current();
   };
 
   const isFirebaseSignedIn = Boolean(firebaseAuthSession?.idToken);
@@ -6641,21 +6722,15 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
         getOnlineAppStateStatus(),
         listOnlineBackups(),
       ]);
-      const checkedAt = new Date().toISOString();
       setOnlineStatus(statusResult);
-      setOnlineStatusCheckedAt(checkedAt);
       if (backupResult.ok) {
         setOnlineBackups(backupResult.backups);
-        if (!selectedOnlineBackupId && backupResult.backups[0]?.id) setSelectedOnlineBackupId(backupResult.backups[0].id);
       }
-      const localNewerNote = statusResult.exists && isLocalNewerThanOnline(statusResult.updatedAt)
-        ? " Lokale Daten sind neuer als der Online-Stand."
-        : "";
-      const backupNote = backupResult.ok ? ` Online-Backups: ${backupResult.backups.length}.` : " Online-Backups konnten nicht geprüft werden.";
+      const backupNote = backupResult.ok ? ` Speicherstände: ${backupResult.backups.length}.` : " Speicherstände konnten nicht geprüft werden.";
       const deviceNote = statusResult.savedByDevice ? ` Zuletzt gespeichert von: ${statusResult.savedByDevice}.` : "";
       const revisionNote = statusResult.saveRevision ? ` Revision: ${statusResult.saveRevision}.` : "";
-      const message = `${statusResult.message}${statusResult.updatedAt ? ` Stand: ${formatDateTime(statusResult.updatedAt)}.` : ""}${deviceNote}${revisionNote}${localNewerNote}${backupNote}`;
-      setOnlineStorageMessage(message);
+      const message = `${statusResult.message}${statusResult.updatedAt ? ` Stand: ${formatDateTime(statusResult.updatedAt)}.` : ""}${deviceNote}${revisionNote}${backupNote}`;
+      setOnlineStorageMessage(statusResult.ok && backupResult.ok ? "" : message);
       if (showAlert) window.alert(message);
       return { statusResult, backupResult };
     } catch (error: any) {
@@ -6673,21 +6748,21 @@ Teilnehmer trotzdem nachträglich hinzufügen? Die gespeicherten Resultate/Final
     if (current) return current;
     const fallback = typeof navigator !== "undefined" && /ipad|iphone|mobile/i.test(navigator.userAgent) ? "iPad / Mobilgerät" : "Browser-Gerät";
     setDeviceName(fallback);
-    appStorage.setItem("bmx_device_name", fallback);
+    appStorage.setItem(DEVICE_NAME_KEY, fallback);
     return fallback;
   };
 
   const isOnlineStatusNewerThanLastKnownSave = (status?: OnlineStorageStatus | null) => {
     if (!status?.exists || !status.updatedAt) return false;
     const onlineTime = new Date(status.updatedAt).getTime();
-    const knownTime = lastOnlineSaveAt ? new Date(lastOnlineSaveAt).getTime() : 0;
+    const knownSaveAt = appStorage.getItem(DEVICE_ONLINE_SAVE_AT_KEY) || lastOnlineSaveAt;
+    const knownTime = knownSaveAt ? new Date(knownSaveAt).getTime() : 0;
     return Number.isFinite(onlineTime) && onlineTime > knownTime + 1500;
   };
 
   const checkOnlineSaveConflictBeforeSave = async () => {
     const status = await getOnlineAppStateStatus();
     setOnlineStatus(status);
-    setOnlineStatusCheckedAt(new Date().toISOString());
     if (!status.ok || !status.exists || !isOnlineStatusNewerThanLastKnownSave(status)) return { canSave: true, status };
 
     const message = `Online-Konflikt erkannt.
@@ -6708,183 +6783,206 @@ Bitte wählen:
       return { canSave: true, status };
     }
     if (normalized === "2") {
-      await loadOnlineFullAppState();
+      setShowSaveDialog(false);
+      setLoadTarget({ type: "latest", updatedAt: status.updatedAt, savedByDevice: status.savedByDevice });
       return { canSave: false, status };
     }
     setSaveConflictMessage("Speichern abgebrochen, weil online ein neuerer Stand vorhanden ist.");
     return { canSave: false, status };
   };
 
-  const saveOnlineFullAppState = async () => {
-    const authSession = await ensureOnlineAuthSession("Online speichern");
-    if (!authSession) return false;
+  const saveManualState = async (details: SaveStateDetails): Promise<{ ok: boolean; message?: string }> => {
+    const authSession = await ensureOnlineAuthSession("Online speichern", false);
+    if (!authSession) return { ok: false, message: "Keine Verbindung oder nicht angemeldet. Deine Daten bleiben auf diesem Gerät gespeichert." };
 
     try {
       const conflictCheck = await checkOnlineSaveConflictBeforeSave();
-      if (!conflictCheck.canSave) return false;
+      if (!conflictCheck.status.ok) throw new Error(conflictCheck.status.message);
+      if (!conflictCheck.canSave) return { ok: false, message: "Speichern abgebrochen." };
 
       setOnlineStorageMessage("Online speichern läuft ...");
-      await saveCurrentState();
-      const { backup, ridersBackup, eventsBackup } = await buildFullAppBackupEnvelope("Online speichern");
-      const result = await saveOnlineAppState(backup, {
+      const changeCounter = changeCounterRef.current;
+      if (initialLoaded && currentEventId) await saveCurrentState();
+      const { backup, ridersBackup, eventsBackup } = await buildFullAppBackupEnvelope("Manueller Speicherstand");
+      const meta = {
         appName: APP_NAME,
         appVersion: APP_VERSION,
         riderCount: ridersBackup.length,
         eventCount: eventsBackup.length,
         saveRevision: Number(conflictCheck.status?.saveRevision || 0) + 1,
         savedByDevice: getEffectiveDeviceName(),
-      });
+      };
+      const result = await saveOnlineAppState(backup, meta);
 
       if (!result.ok) throw new Error(result.message || "Online-Speichern fehlgeschlagen.");
 
       const iso = result.updatedAt || new Date().toISOString();
-      await saveBoth("bmx_last_online_save_at", iso);
-      setLastOnlineSaveAt(iso);
-      setHasUnsavedChanges(false);
-      setOnlineStatus({ ok: true, exists: true, message: "Online-Daten vorhanden.", updatedAt: iso, appVersion: APP_VERSION, riderCount: ridersBackup.length, eventCount: eventsBackup.length, saveRevision: Number(conflictCheck.status?.saveRevision || 0) + 1, savedByDevice: getEffectiveDeviceName() });
-      setOnlineStatusCheckedAt(new Date().toISOString());
+      markOnlineSaved(iso, getSaveStateFingerprint(backup), changeCounter);
+      setOnlineStatus({ ok: true, exists: true, message: "Online-Daten vorhanden.", updatedAt: iso, ...meta });
+      setAutoSaveMessage("");
+
+      const stateResult = await createOnlineBackup(backup, details, meta);
+      if (!stateResult.ok) throw new Error(stateResult.message);
+      setOnlineBackups(stateResult.backups || []);
 
       let liveNote = "";
       if (isCurrentRaceLive) {
         const livePayload = buildPublicLiveRacePayload();
         const liveResult = await publishPublicLiveRace(livePayload);
-        if (!liveResult.ok) throw new Error(liveResult.message || "Live-Rennen konnte nicht aktualisiert werden.");
-        const updatedLivePayload = { ...livePayload, updatedAt: liveResult.updatedAt || livePayload.updatedAt, active: true };
-        setAdminLiveRace(updatedLivePayload);
-        liveNote = ` · Live aktualisiert: ${formatDateTime(updatedLivePayload.updatedAt)}`;
+        if (liveResult.ok) {
+          const updatedLivePayload = { ...livePayload, updatedAt: liveResult.updatedAt || livePayload.updatedAt, active: true };
+          setAdminLiveRace(updatedLivePayload);
+          liveNote = ` · Live aktualisiert: ${formatDateTime(updatedLivePayload.updatedAt)}`;
+        } else {
+          liveNote = ` · Live-Ansicht nicht aktualisiert: ${liveResult.message}`;
+        }
       }
 
-      setOnlineStorageMessage(`Online gespeichert: ${formatDateTime(iso)}${liveNote}`);
-      setBackupMessage(`Online gespeichert: ${formatDateTime(iso)}${liveNote}`);
-      addChangeLog(`Online gespeichert: ${formatDateTime(iso)}${liveNote}`);
-      return true;
+      setOnlineStorageMessage("");
+      setBackupMessage(`Speicherstand online gespeichert: ${formatDateTime(iso)}${liveNote}`);
+      addChangeLog(`Speicherstand online gespeichert: ${formatDateTime(iso)}${liveNote}`);
+      return { ok: true };
     } catch (error: any) {
       setOnlineStorageMessage("");
-      window.alert(`Online-Speichern fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
-      return false;
+      return { ok: false, message: `Online-Speichern fehlgeschlagen: ${error?.message || "Unbekannter Fehler"} Deine Daten bleiben auf diesem Gerät gespeichert.` };
     }
   };
 
-  const askBeforeReplacingLocalData = async (sourceLabel: string, updatedAt?: string) => {
-    if (isLocalNewerThanOnline(updatedAt)) {
-      const choice = window.prompt(
-        `Konflikt erkannt: Die lokalen Daten auf diesem Gerät sind neuer als ${sourceLabel}.
-
-` +
-          `Lokaler Stand: ${formatDateTime(lastSaveAt)}
-` +
-          `${sourceLabel}: ${updatedAt ? formatDateTime(updatedAt) : "unbekannt"}
-
-` +
-          `Bitte auswählen:
-` +
-          `1 = ${sourceLabel} laden und lokale Daten ersetzen
-` +
-          `2 = Lokale Version zuerst als aktuellen Online-Stand speichern
-` +
-          `3 = Abbrechen, nichts verändern
-
-` +
-          `Empfehlung: Bei Unsicherheit zuerst abbrechen oder lokale Version online speichern.`,
-        "3",
-      );
-      const normalizedChoice = String(choice || "").trim();
-      if (normalizedChoice === "2") {
-        await saveOnlineFullAppState();
-        return false;
-      }
-      if (normalizedChoice !== "1") return false;
-    }
-
-    return window.confirm(
-      `${sourceLabel} laden?
-
-` +
-        `Stand: ${updatedAt ? formatDateTime(updatedAt) : "unbekannt"}
-
-` +
-        `Wichtig:
-` +
-        `- Alle aktuellen lokalen Daten auf diesem Gerät werden ersetzt.
-` +
-        `- Vorher wird automatisch ein komplettes Datei-Sicherheitsbackup heruntergeladen.
-` +
-        `- Rennen, Teilnehmer, Resultate und Einstellungen werden aus dem gewählten Online-Stand übernommen.
-
-` +
-        `Nur fortfahren, wenn du diesen Stand wirklich wiederherstellen möchtest.`,
-    );
-  };
-
-  const restoreOnlineBackupData = async (
-    backup: any,
-    sourceLabel: string,
-    updatedAt?: string,
-    options: { skipDetailsConfirmation?: boolean } = {},
-  ) => {
-    const validation = validateBackupStructure(backup);
-    if (!validation.ok) {
-      throw new Error(validation.message || "Die Online-Daten sind unvollständig oder beschädigt.");
-    }
-
-    const backupSummary = getBackupSummary(backup);
-    if (!options.skipDetailsConfirmation) {
-      const detailsOk = window.confirm(
-        `${sourceLabel} wirklich wiederherstellen?
-
-` +
-          `Inhalt des gewählten Online-Stands:
-` +
-          `- Rennen/Rennserien: ${backupSummary.eventCount}
-` +
-          `- Teilnehmer: ${backupSummary.riderCount}
-` +
-          `- Gespeicherte App-Daten: ${backupSummary.appDataCount}
-` +
-          `- Backup-Version: ${backupSummary.backupVersion}
-` +
-          `- Datenstruktur-Version: ${backupSummary.dataSchemaVersion}
-` +
-          `- Stand: ${updatedAt ? formatDateTime(updatedAt) : formatDateTime(backupSummary.exportedAt)}
-
-` +
-          `Ablauf:
-` +
-          `1. Die App erstellt zuerst automatisch ein Datei-Sicherheitsbackup der aktuellen lokalen Daten.
-` +
-          `2. Danach werden die lokalen Daten vollständig durch diesen Online-Stand ersetzt.
-` +
-          `3. Die App wird anschliessend neu geladen.`,
-      );
-      if (!detailsOk) return false;
-    }
-
-    await exportBackup(`Sicherheitsbackup vor Laden von ${sourceLabel}`);
-    await restoreFullAppBackupEnvelope(backup);
-    alert(`${sourceLabel} erfolgreich geladen. Die App wird jetzt neu geladen.`);
-    reloadWithoutStartScreen();
-    return true;
-  };
-
-  const loadOnlineFullAppState = async (options: { startup?: boolean } = {}) => {
-    const authSession = await ensureOnlineAuthSession("Letzten Online-Stand laden", !options.startup);
-    if (!authSession) return;
-
+  // Läuft im Hintergrund und fragt nie nach. Einen neueren Stand eines anderen Geräts überschreibt es nicht.
+  autoSaveCallbackRef.current = async () => {
+    if (autoSaveInProgressRef.current || restoreInProgressRef.current || showSaveDialog) return;
+    if (!firebaseAuthReady || !isFirebaseSignedIn || !hasEnteredApp || isPublicLiveView || !isOnlineStorageConfigured()) return;
+    autoSaveInProgressRef.current = true;
     try {
-      setOnlineStorageMessage("Letzter Online-Speicherstand wird geprüft ...");
-      const statusResult = await getOnlineAppStateStatus();
-      setOnlineStatus(statusResult);
-      setOnlineStatusCheckedAt(new Date().toISOString());
-      if (!statusResult.ok) throw new Error(statusResult.message || "Online-Status konnte nicht geprüft werden.");
-      if (!statusResult.exists) {
-        setOnlineStorageMessage("Keine Online-Daten vorhanden.");
-        if (!options.startup) window.alert("Es sind noch keine Online-Daten vorhanden. Bitte zuerst Online speichern.");
+      const changeCounter = changeCounterRef.current;
+      const { backup, ridersBackup, eventsBackup } = await buildFullAppBackupEnvelope("Automatisches Speichern");
+      const fingerprint = getSaveStateFingerprint(backup);
+      const savedFingerprint = appStorage.getItem(DEVICE_SAVED_FINGERPRINT_KEY);
+      if (savedFingerprint === null && !hasUnsavedChanges) {
+        // Erster Start auf diesem Gerät: Der vorhandene Stand ist die Ausgangslage und keine Änderung.
+        appStorage.setItem(DEVICE_SAVED_FINGERPRINT_KEY, fingerprint);
+        return;
+      }
+      if (savedFingerprint === fingerprint) {
+        if (changeCounterRef.current === changeCounter) setHasUnsavedChanges(false);
+        setAutoSaveMessage("");
         return;
       }
 
-      if (options.startup) {
-        const loadNow = window.confirm(
-          `Letzten Online-Stand laden?
+      const authSession = await ensureOnlineAuthSession("Automatisches Speichern", false);
+      if (!authSession) throw new Error("Keine Verbindung oder nicht angemeldet.");
+      const status = await getOnlineAppStateStatus();
+      if (!status.ok) throw new Error(status.message);
+
+      const conflict = isOnlineStatusNewerThanLastKnownSave(status);
+      const meta = {
+        appName: APP_NAME,
+        appVersion: APP_VERSION,
+        riderCount: ridersBackup.length,
+        eventCount: eventsBackup.length,
+        saveRevision: Number(status.saveRevision || 0) + 1,
+        savedByDevice: getEffectiveDeviceName(),
+      };
+      // Während der Anfragen kann ein Speicherstand geladen worden sein. Dann gehört dieser Stand nicht mehr hierher.
+      if (restoreInProgressRef.current) return;
+
+      if (!conflict) {
+        const result = await saveOnlineAppState(backup, meta);
+        if (!result.ok) throw new Error(result.message);
+        const iso = result.updatedAt || new Date().toISOString();
+        if (restoreInProgressRef.current) return;
+        markOnlineSaved(iso, fingerprint, changeCounter);
+        setOnlineStatus({ ok: true, exists: true, message: "Online-Daten vorhanden.", updatedAt: iso, ...meta });
+        setAutoSaveMessage(`Automatisch online gespeichert: ${formatDateTime(iso)}`);
+      } else {
+        setOnlineStatus(status);
+        setAutoSaveMessage("Online liegt ein neuerer Stand eines anderen Geräts. Er wird nicht automatisch überschrieben. Bitte «Speichern» oder «Speicherstände» öffnen und entscheiden.");
+      }
+
+      const lastAutoState = appStorage.readJson<{ at?: number; fingerprint?: string }>(DEVICE_AUTO_STATE_KEY, {});
+      if (lastAutoState.fingerprint === fingerprint || Date.now() - Number(lastAutoState.at || 0) < AUTO_SAVE_STATE_INTERVAL_MS) return;
+      const stateResult = await createOnlineBackup(backup, { kind: "auto", ...getActiveSaveStateInfo() }, meta);
+      if (!stateResult.ok) throw new Error(stateResult.message);
+      appStorage.writeJson(DEVICE_AUTO_STATE_KEY, { at: Date.now(), fingerprint });
+      setOnlineBackups(stateResult.backups || []);
+    } catch (error: any) {
+      setAutoSaveMessage(`Automatisches Online-Speichern nicht möglich: ${error?.message || "Unbekannter Fehler"} Die Daten sind auf diesem Gerät gespeichert, der nächste Versuch folgt automatisch.`);
+    } finally {
+      autoSaveInProgressRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    const run = () => void autoSaveCallbackRef.current();
+    const runWhenHidden = () => { if (document.visibilityState === "hidden") run(); };
+    const timer = window.setInterval(run, AUTO_SAVE_INTERVAL_MS);
+    window.addEventListener("online", run);
+    document.addEventListener("visibilitychange", runWhenHidden);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", run);
+      document.removeEventListener("visibilitychange", runWhenHidden);
+    };
+  }, []);
+
+  const loadSaveState = async (target: LoadTarget, scope: LoadScope): Promise<{ ok: boolean; message?: string }> => {
+    const authSession = await ensureOnlineAuthSession("Speicherstand laden", false);
+    if (!authSession) return { ok: false, message: "Zum Laden braucht es Internet und eine Anmeldung." };
+
+    restoreInProgressRef.current = true;
+    try {
+      const result = target.type === "latest" ? await loadOnlineAppState() : await loadOnlineBackup(target.item.id);
+      if (!result.ok) throw new Error(result.message || "Speicherstand konnte nicht geladen werden.");
+      const validation = validateBackupStructure(result.data);
+      if (!validation.ok) throw new Error(validation.message || "Der Speicherstand ist unvollständig oder beschädigt.");
+      const eventId = target.type === "saved" ? target.item.eventId : undefined;
+      if (scope === "event" && !backupContainsEvent(result.data, eventId)) throw new Error("Dieses Rennen ist im Speicherstand nicht enthalten.");
+
+      await createSafetySaveState(`Sicherheitsbackup vor Laden von ${target.type === "latest" ? "letztem automatischem Stand" : target.item.label}`);
+      const restored = scope === "event"
+        ? mergeEventFromBackup((await buildFullAppBackupEnvelope("Einzelnes Rennen laden")).backup, result.data, String(eventId))
+        : result.data;
+      await restoreFullAppBackupEnvelope(restored);
+
+      if (target.type === "latest") {
+        // Gerät und Online-Stand sind jetzt gleich.
+        appStorage.setItem(DEVICE_ONLINE_SAVE_AT_KEY, result.updatedAt || new Date().toISOString());
+        appStorage.setItem(DEVICE_SAVED_FINGERPRINT_KEY, getSaveStateFingerprint((await buildFullAppBackupEnvelope()).backup));
+      } else {
+        // Der geladene Stand weicht vom letzten Online-Stand ab und wird nach dem Neustart automatisch gespeichert.
+        appStorage.setItem(DEVICE_SAVED_FINGERPRINT_KEY, "");
+      }
+      reloadWithoutStartScreen();
+      return { ok: true };
+    } catch (error: any) {
+      restoreInProgressRef.current = false;
+      return { ok: false, message: error?.message || "Laden fehlgeschlagen." };
+    }
+  };
+
+  const removeSaveState = async (item: OnlineBackupListItem) => {
+    if (!window.confirm(`Speicherstand «${item.label}» vom ${formatDateTime(item.createdAt)} endgültig löschen?`)) return;
+    const authSession = await ensureOnlineAuthSession("Speicherstand löschen");
+    if (!authSession) return;
+    setBusyMessage("Speicherstand wird gelöscht ...");
+    const result = await deleteOnlineBackup(item.id);
+    setBusyMessage("");
+    if (result.ok) setOnlineBackups(result.backups);
+    else window.alert(result.message);
+  };
+
+  const offerOnlineStateAtStartup = async () => {
+    const authSession = await ensureOnlineAuthSession("Letzten Online-Stand laden", false);
+    if (!authSession) return;
+
+    try {
+      const statusResult = await getOnlineAppStateStatus();
+      setOnlineStatus(statusResult);
+      if (!statusResult.ok) throw new Error(statusResult.message || "Online-Status konnte nicht geprüft werden.");
+      if (!statusResult.exists) return;
+
+      const loadNow = window.confirm(
+        `Letzten Online-Stand laden?
 
 Stand: ${statusResult.updatedAt ? formatDateTime(statusResult.updatedAt) : "unbekannt"}
 Version: ${statusResult.appVersion || "-"}
@@ -6892,36 +6990,19 @@ Version: ${statusResult.appVersion || "-"}
 Ja = letzten Online-Stand laden
 Abbrechen = lokale Daten auf diesem Gerät behalten
 
-Vor dem Laden wird automatisch ein Sicherheitsbackup der lokalen Daten erstellt.`,
-        );
-        if (!loadNow) {
-          setOnlineStorageMessage("Lokaler Stand beibehalten. Online-Stand wurde beim Start nicht geladen.");
-          return;
-        }
-      } else {
-        const canLoad = await askBeforeReplacingLocalData("letzten Online-Speicherstand", statusResult.updatedAt);
-        if (!canLoad) {
-          setOnlineStorageMessage("");
-          return;
-        }
+Vor dem Laden wird dein jetziger Stand automatisch gesichert.`,
+      );
+      if (!loadNow) {
+        setOnlineStorageMessage("Lokaler Stand beibehalten. Online-Stand wurde beim Start nicht geladen.");
+        return;
       }
 
-      setOnlineStorageMessage("Letzter Online-Speicherstand wird geladen ...");
-      const result = await loadOnlineAppState();
-      if (!result.ok) throw new Error(result.message || "Online-Laden fehlgeschlagen.");
-      await restoreOnlineBackupData(
-        result.data,
-        "Letzter Online-Speicherstand",
-        result.updatedAt || statusResult.updatedAt,
-        { skipDetailsConfirmation: Boolean(options.startup) },
-      );
+      setBusyMessage("Letzter Online-Stand wird geladen ...");
+      const result = await loadSaveState({ type: "latest", updatedAt: statusResult.updatedAt }, "all");
+      if (!result.ok) throw new Error(result.message);
     } catch (error: any) {
-      setOnlineStorageMessage("");
-      if (!options.startup) {
-        window.alert(`Online-Laden fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
-      } else {
-        setFirebaseAuthMessage(`Online-Stand konnte beim Start nicht geladen werden: ${error?.message || "Unbekannter Fehler"}`);
-      }
+      setBusyMessage("");
+      setOnlineStorageMessage(`Online-Stand konnte beim Start nicht geladen werden: ${error?.message || "Unbekannter Fehler"}`);
     }
   };
 
@@ -6939,83 +7020,8 @@ Vor dem Laden wird automatisch ein Sicherheitsbackup der lokalen Daten erstellt.
       // Ohne SessionStorage darf die Startabfrage trotzdem einmal in dieser Render-Sitzung laufen.
     }
 
-    void loadOnlineFullAppState({ startup: true });
+    void offerOnlineStateAtStartup();
   }, [firebaseAuthReady, firebaseAuthSession?.idToken, isPublicLiveView, hasEnteredApp]);
-
-  const createNamedOnlineBackup = async () => {
-    const authSession = await ensureOnlineAuthSession("Online-Backup erstellen");
-    if (!authSession) return;
-
-    const defaultLabel = `${homeEventSeries || managedEvents.find((event) => event.id === currentEventId)?.name || "BMX Race Manager"} · ${formatDateTime(new Date().toISOString())}`;
-    const label = window.prompt("Beschriftung für das Backup eingeben:", defaultLabel);
-    if (label === null) return;
-    const finalLabel = label.trim() || defaultLabel;
-
-    try {
-      setOnlineStorageMessage("Backup wird online und als Datei erstellt ...");
-      await saveCurrentState();
-      const { backup, ridersBackup, eventsBackup } = await buildFullAppBackupEnvelope(`Backup: ${finalLabel}`);
-      const statusBeforeBackup = await getOnlineAppStateStatus();
-      const meta = {
-        appName: APP_NAME,
-        appVersion: APP_VERSION,
-        riderCount: ridersBackup.length,
-        eventCount: eventsBackup.length,
-        saveRevision: Number(statusBeforeBackup?.saveRevision || 0) + 1,
-        savedByDevice: getEffectiveDeviceName(),
-      };
-
-      const mainResult = await saveOnlineAppState(backup, meta);
-      if (!mainResult.ok) throw new Error(mainResult.message || "Online-Speichern fehlgeschlagen.");
-
-      const result = await createOnlineBackup(backup, finalLabel, meta);
-      if (!result.ok) throw new Error(result.message || "Online-Backup konnte nicht erstellt werden.");
-
-      await exportBackup(`Backup-Datei zu Online-Backup: ${finalLabel}`);
-
-      const iso = mainResult.updatedAt || result.updatedAt || new Date().toISOString();
-      await saveBoth("bmx_last_online_save_at", iso);
-      setLastOnlineSaveAt(iso);
-      setHasUnsavedChanges(false);
-      setOnlineStatus({ ok: true, exists: true, message: "Online-Daten vorhanden.", updatedAt: iso, appVersion: APP_VERSION, riderCount: ridersBackup.length, eventCount: eventsBackup.length, saveRevision: meta.saveRevision, savedByDevice: meta.savedByDevice });
-      setOnlineStatusCheckedAt(new Date().toISOString());
-      setOnlineBackups(result.backups || []);
-      if (result.backupId) setSelectedOnlineBackupId(result.backupId);
-      setOnlineStorageMessage(`Backup erstellt: online und als Datei · ${formatDateTime(iso)}`);
-      setBackupMessage(`Backup erstellt: ${finalLabel}`);
-      addChangeLog(`Backup online und als Datei erstellt: ${finalLabel}`);
-    } catch (error: any) {
-      setOnlineStorageMessage("");
-      window.alert(`Backup fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
-    }
-  };
-
-  const loadSelectedOnlineBackup = async (backupIdOverride?: string) => {
-    const authSession = await ensureOnlineAuthSession("Online-Backup laden");
-    if (!authSession) return;
-
-    const backupId = backupIdOverride || selectedOnlineBackupId;
-    if (!backupId) {
-      window.alert("Bitte zuerst ein Online-Backup auswählen oder Online-Status prüfen.");
-      return;
-    }
-
-    const selectedBackup = onlineBackups.find((backup) => backup.id === backupId);
-    const sourceLabel = selectedBackup ? `Online-Backup „${selectedBackup.label}“` : "ausgewähltes Online-Backup";
-
-    try {
-      const canLoad = await askBeforeReplacingLocalData(sourceLabel, selectedBackup?.createdAt);
-      if (!canLoad) return;
-
-      setOnlineStorageMessage(`${sourceLabel} wird geladen ...`);
-      const result = await loadOnlineBackup(backupId);
-      if (!result.ok) throw new Error(result.message || "Online-Backup konnte nicht geladen werden.");
-      await restoreOnlineBackupData(result.data, sourceLabel, result.updatedAt || selectedBackup?.createdAt);
-    } catch (error: any) {
-      setOnlineStorageMessage("");
-      window.alert(`Online-Backup laden fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`);
-    }
-  };
 
   const importBackup = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -7054,12 +7060,15 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
         return;
       }
 
-      await exportBackup("Sicherheitsbackup vor komplettem Backup-Import");
+      await createSafetySaveState("Sicherheitsbackup vor komplettem Backup-Import");
+      restoreInProgressRef.current = true;
       await restoreFullAppBackupEnvelope(backup);
+      appStorage.setItem(DEVICE_SAVED_FINGERPRINT_KEY, "");
 
       alert("Backup erfolgreich importiert. Die bisherigen lokalen Daten auf diesem Gerät wurden vollständig ersetzt. Die App wird jetzt neu geladen.");
       reloadWithoutStartScreen();
     } catch (error: any) {
+      restoreInProgressRef.current = false;
       alert(
         `Backup-Import fehlgeschlagen: ${error?.message || "Unbekannter Fehler"}`,
       );
@@ -7552,7 +7561,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
   }, [firebaseAuthReady, isFirebaseSignedIn, appShellView, currentEventId, selectedRace, isCurrentRaceLive, riders]);
 
   useEffect(() => {
-    if (appShellView !== "events" || !isFirebaseSignedIn) return;
+    if ((appShellView !== "events" && appShellView !== "saveStates") || !isFirebaseSignedIn) return;
     refreshOnlineStatus(false);
   }, [appShellView, isFirebaseSignedIn]);
 
@@ -7614,7 +7623,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
             {isFirebaseSignedIn ? `Angemeldet als ${firebaseAuthSession?.email || "Firebase Benutzer"}` : "Nicht angemeldet"}
           </div>
           <div style={{ fontSize: 13, color: colors.muted, marginTop: 5, fontWeight: 800 }}>
-            Online speichern, online laden und Online-Backups sind nur mit Anmeldung möglich.
+            Speichern und Laden von Speicherständen ist nur mit Anmeldung möglich.
           </div>
         </div>
         {isFirebaseSignedIn && (
@@ -8425,11 +8434,59 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
     return renderLoginStartScreen();
   }
 
+  const manualSaveStateCount = onlineBackups.filter((item) => item.kind === "manual").length;
+  const saveMessages = [autoSaveMessage, saveConflictMessage, backupMessage, onlineStorageMessage].some(Boolean) && (
+    <div style={{ marginBottom: 16, color: colors.text, display: "grid", gap: 4, padding: "10px 14px", borderRadius: 14, background: colors.cardBg, border: `1px solid ${colors.cardBorder}`, fontSize: 14 }}>
+      {autoSaveMessage && <div>{autoSaveMessage}</div>}
+      {saveConflictMessage && <div>{saveConflictMessage}</div>}
+      {backupMessage && <div>{backupMessage}</div>}
+      {onlineStorageMessage && <div>{onlineStorageMessage}</div>}
+    </div>
+  );
+
+  if (appShellView === "saveStates") {
+    return (
+      <div key="saveStates" style={{ padding: 20, fontFamily: "Arial, sans-serif", background: colors.pageGradient, minHeight: "100vh", color: colors.text, maxWidth: 1320, margin: "0 auto" }}>
+        {renderAppHeader()}
+        <div style={{ ...basePanelStyle, marginBottom: 16, display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <button type="button" onClick={() => setAppShellView("events")} style={secondaryButtonStyle}>Zurück zur Startseite</button>
+          <button type="button" onClick={() => setShowSaveDialog(true)} style={mainButtonStyle}>Jetzt speichern</button>
+        </div>
+        {saveMessages}
+        <div style={{ ...basePanelStyle, marginBottom: 16 }}>
+          <h2 style={{ ...sectionTitleStyle, marginBottom: 12 }}>Speicherstände</h2>
+          <SaveStateList items={onlineBackups} latest={onlineStatus} formatDateTime={formatDateTime} onLoad={setLoadTarget} onDelete={(item) => void removeSaveState(item)} />
+        </div>
+        <div style={basePanelStyle}>
+          <h2 style={{ ...sectionTitleStyle, marginBottom: 12 }}>Weitere Optionen</h2>
+          {renderFirebaseAuthBox()}
+          <label style={{ ...labelStyle, maxWidth: 420, marginBottom: 14 }}>
+            Name dieses Geräts
+            <input value={deviceName} onChange={(event) => setDeviceName(event.target.value)} placeholder="z. B. iPad Rennleitung" style={{ ...inputStyle, minHeight: 44, marginTop: 6 }} />
+          </label>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <button type="button" onClick={() => refreshOnlineStatus(true)} disabled={onlineStatusLoading} style={{ ...compactHomeButtonStyle, opacity: onlineStatusLoading ? 0.65 : 1 }}>Liste aktualisieren</button>
+            <button type="button" onClick={() => exportBackup("Manuelle Sicherung als Datei")} style={compactHomeButtonStyle}>Als Datei herunterladen</button>
+            <label style={{ ...compactHomeButtonStyle, display: "inline-flex", alignItems: "center", boxSizing: "border-box" }}>
+              Datei laden
+              <input type="file" accept="application/json,.json" onChange={importBackup} style={{ display: "none" }} />
+            </label>
+          </div>
+          {!isOnlineStorageConfigured() && (
+            <div style={{ marginTop: 12, color: "#92400e", background: colors.warningBg, border: `1px solid ${colors.warningBorder}`, borderRadius: 10, padding: "8px 10px", fontSize: 13, fontWeight: 900 }}>
+              Der Online-Speicher ist noch nicht konfiguriert. Bitte die Vercel Environment Variables prüfen.
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (appShellView === "events") {
     const activeGroupedEvents = getEventGroupedByYear();
     const archivedGroupedEvents = getArchivedEventGroupedByYear();
     return (
-      <div style={{ padding: 20, fontFamily: "Arial, sans-serif", background: colors.pageGradient, minHeight: "100vh", color: colors.text, maxWidth: 1320, margin: "0 auto" }}>
+      <div key="events" style={{ padding: 20, fontFamily: "Arial, sans-serif", background: colors.pageGradient, minHeight: "100vh", color: colors.text, maxWidth: 1320, margin: "0 auto" }}>
         {renderAppHeader()}
         {backupWarningBar}
         <div style={{ ...basePanelStyle, marginBottom: 16 }}>
@@ -8445,6 +8502,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
               <button onClick={() => setAppShellView("regulations")} style={smallGhostButtonStyle}>Renn-Reglement</button>
               <button onClick={() => { setAppShellView("dataCheck"); setTimeout(() => runDataIntegrityCheck(), 0); }} style={smallGhostButtonStyle}>Daten prüfen</button>
               <button onClick={() => setAppShellView("history")} style={smallGhostButtonStyle}>History / Speicher & Import</button>
+              {!IS_TEST_ENVIRONMENT && <button onClick={logoutFirebaseAuth} style={smallGhostButtonStyle}>Abmelden</button>}
             </div>
           </div>
           {showEventCreateChoice && (
@@ -8494,189 +8552,23 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
           </div>
         </div>
 
-        <div style={{ ...basePanelStyle, marginBottom: 16 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap", marginBottom: 14 }}>
-            <div>
-              <h2 style={{ ...sectionTitleStyle, marginBottom: 4 }}>Speicher</h2>
-              <div style={{ color: colors.muted, fontSize: 14, fontWeight: 800, lineHeight: 1.35 }}>
-                Online speichern ist der normale Speicherstand. Backups werden online abgelegt und zusätzlich als Datei heruntergeladen.
-              </div>
-            </div>
-
-          </div>
-
-          {renderFirebaseAuthBox()}
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10, marginBottom: 14 }}>
-            <div style={{ border: `1px solid ${onlineStatus?.exists ? colors.greenBorder : colors.cardBorder}`, borderRadius: 16, padding: 14, background: onlineStatus?.exists ? colors.greenBg : colors.cardSoftBg }}>
-              <div style={{ fontSize: 12, fontWeight: 1000, color: colors.muted, textTransform: "uppercase", letterSpacing: 0.4 }}>Online</div>
-              <div style={{ fontWeight: 1000, color: onlineStatus?.exists ? colors.greenBtn : colors.orangeBtn, marginTop: 5, fontSize: 17 }}>
-                {onlineStatus?.exists ? "Online-Daten vorhanden" : onlineStatus?.ok === false ? "Status unklar" : "Keine Online-Daten"}
-              </div>
-              <div style={{ fontSize: 13, color: colors.muted, marginTop: 5, fontWeight: 800 }}>
-                {onlineStatus?.updatedAt ? `Stand: ${formatDateTime(onlineStatus.updatedAt)}` : "Noch kein Online-Stand geprüft"}
-              </div>
-            </div>
-            <div style={{ border: `1px solid ${colors.cardBorder}`, borderRadius: 16, padding: 14, background: colors.cardSoftBg }}>
-              <div style={{ fontSize: 12, fontWeight: 1000, color: colors.muted, textTransform: "uppercase", letterSpacing: 0.4 }}>Speicherstand</div>
-              <div style={{ fontWeight: 1000, color: colors.title, marginTop: 5, fontSize: 17 }}>
-                Zuletzt online: {lastOnlineSaveAt ? formatDateTime(lastOnlineSaveAt) : "-"}
-              </div>
-              <div style={{ fontSize: 13, color: colors.muted, marginTop: 5, fontWeight: 800 }}>
-                Offene Änderungen: {hasUnsavedChanges ? "Ja" : "Nein"}
-              </div>
-            </div>
-            <div style={{ border: `1px solid ${onlineStatus?.exists && isLocalNewerThanOnline(onlineStatus.updatedAt) ? colors.warningBorder : colors.cardBorder}`, borderRadius: 16, padding: 14, background: onlineStatus?.exists && isLocalNewerThanOnline(onlineStatus.updatedAt) ? colors.warningBg : colors.cardSoftBg }}>
-              <div style={{ fontSize: 12, fontWeight: 1000, color: colors.muted, textTransform: "uppercase", letterSpacing: 0.4 }}>Vergleich</div>
-              <div style={{ fontWeight: 1000, color: onlineStatus?.exists && isLocalNewerThanOnline(onlineStatus.updatedAt) ? "#92400e" : onlineStatus?.exists ? colors.greenBtn : colors.muted, marginTop: 5, fontSize: 17 }}>
-                {onlineStatus?.exists && isLocalNewerThanOnline(onlineStatus.updatedAt) ? "Änderungen offen" : onlineStatus?.exists ? "Synchron" : "Status offen"}
-              </div>
-              <div style={{ fontSize: 13, color: colors.muted, marginTop: 5, fontWeight: 800 }}>
-                {onlineStatusCheckedAt ? `Geprüft: ${formatDateTime(onlineStatusCheckedAt)}` : `${onlineBackups.length} Online-Backups geladen`}
-              </div>
-            </div>
-            <div style={{ border: `1px solid ${isOnlineStatusNewerThanLastKnownSave(onlineStatus) ? colors.warningBorder : colors.cardBorder}`, borderRadius: 16, padding: 14, background: isOnlineStatusNewerThanLastKnownSave(onlineStatus) ? colors.warningBg : colors.cardSoftBg }}>
-              <div style={{ fontSize: 12, fontWeight: 1000, color: colors.muted, textTransform: "uppercase", letterSpacing: 0.4 }}>Gerät / Konflikt</div>
-              <input value={deviceName} onChange={(event) => setDeviceName(event.target.value)} placeholder="Gerätename, z. B. iPad Rennleitung" style={{ ...inputStyle, minHeight: 38, marginTop: 5 }} />
-              <div style={{ fontSize: 13, color: colors.muted, marginTop: 5, fontWeight: 800 }}>
-                Online zuletzt: {onlineStatus?.savedByDevice || "-"}{onlineStatus?.saveRevision ? ` · Rev. ${onlineStatus.saveRevision}` : ""}
-              </div>
-            </div>
-          </div>
-          {saveConflictMessage && (
-            <div style={{ ...basePanelStyle, marginBottom: 12, background: colors.warningBg, borderColor: colors.warningBorder, color: "#92400e", fontWeight: 900 }}>
-              {saveConflictMessage}
-            </div>
-          )}
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 10, marginBottom: 12 }}>
-            <button
-              onClick={saveOnlineFullAppState}
-              disabled={!isFirebaseSignedIn}
-              style={!isFirebaseSignedIn ? { ...compactDisabledButtonStyle, minHeight: 70, display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "center", textAlign: "left", padding: "12px 14px" } : { ...compactSaveButtonStyle, minHeight: 70, display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "center", textAlign: "left", padding: "12px 14px" }}
-            >
-              <span style={{ fontSize: 16 }}>Speichern</span>
-              <span style={{ fontSize: 12, fontWeight: 800, opacity: 0.9 }}>Aktuellen Stand online sichern</span>
-            </button>
-            <button
-              onClick={() => void loadOnlineFullAppState()}
-              disabled={!isFirebaseSignedIn}
-              style={!isFirebaseSignedIn ? { ...compactDisabledButtonStyle, minHeight: 70, display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "center", textAlign: "left", padding: "12px 14px" } : { ...compactHomeButtonStyle, minHeight: 70, display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "center", textAlign: "left", padding: "12px 14px" }}
-            >
-              <span style={{ fontSize: 16 }}>Letzten Speicherstand laden</span>
-              <span style={{ fontSize: 12, fontWeight: 800, opacity: 0.85 }}>Lädt den letzten Online-Stand</span>
-            </button>
-            <button
-              onClick={createNamedOnlineBackup}
-              disabled={!isFirebaseSignedIn}
-              style={!isFirebaseSignedIn ? { ...compactDisabledButtonStyle, minHeight: 70, display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "center", textAlign: "left", padding: "12px 14px" } : { ...compactPrimaryButtonStyle, minHeight: 70, display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "center", textAlign: "left", padding: "12px 14px" }}
-            >
-              <span style={{ fontSize: 16 }}>Backup erstellen</span>
-              <span style={{ fontSize: 12, fontWeight: 800, opacity: 0.9 }}>Online + Datei mit Beschriftung</span>
-            </button>
-          </div>
-
-          <button
-            onClick={() => setShowAdvancedStorageOptions((open) => !open)}
-            style={{ ...smallGhostButtonStyle, minHeight: 38 }}
-          >
-            {showAdvancedStorageOptions ? "Weitere Speicheroptionen ausblenden" : "Weitere Speicheroptionen anzeigen"}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16, marginBottom: 16 }}>
+          <button type="button" onClick={() => setAppShellView("saveStates")} style={{ ...basePanelStyle, minHeight: 120, textAlign: "left", cursor: "pointer", fontFamily: "inherit", color: colors.text }}>
+            <span style={{ ...sectionTitleStyle, display: "block" }}>Speicherstände</span>
+            <span style={{ ...helperTextStyle, display: "block", marginTop: 6 }}>
+              {manualSaveStateCount} manuell · {onlineBackups.length - manualSaveStateCount} automatisch
+            </span>
+            <span style={{ ...helperTextStyle, display: "block", marginTop: 4 }}>
+              Zuletzt online: {onlineStatus?.updatedAt ? formatDateTime(onlineStatus.updatedAt) : "-"}
+            </span>
+            <span style={{ display: "block", marginTop: 10, color: colors.blueBtn, fontWeight: 900 }}>Ansehen und laden</span>
           </button>
-
-          {showAdvancedStorageOptions && (
-            <div style={{ marginTop: 10, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "stretch", padding: 12, border: `1px dashed ${colors.cardBorderStrong}`, borderRadius: 14, background: colors.cardSoftBg }}>
-              <button onClick={() => refreshOnlineStatus(true)} disabled={onlineStatusLoading || !isFirebaseSignedIn} style={{ ...(!isFirebaseSignedIn ? compactDisabledButtonStyle : compactHomeButtonStyle), minHeight: 42, display: "inline-flex", alignItems: "center", justifyContent: "center", opacity: onlineStatusLoading ? 0.65 : 1 }}>
-                Online-Status prüfen
-              </button>
-              <label style={{ ...compactHomeButtonStyle, minHeight: 42, display: "inline-flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box" }}>
-                Lokale Backup-Datei laden
-                <input
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={importBackup}
-                  style={{ display: "none" }}
-                />
-              </label>
-            </div>
-          )}
-
-          <div style={{ marginTop: 14, border: `1px solid ${colors.cardBorder}`, borderRadius: 18, padding: 14, background: "#f8fbff" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
-              <div>
-                <div style={{ fontWeight: 1000, color: colors.title, fontSize: 17 }}>Online-Backups</div>
-                <div style={{ color: colors.muted, fontSize: 13, fontWeight: 800, lineHeight: 1.35 }}>
-                  Online-Backups, neuste zuerst. Zum Wiederherstellen direkt auf „Laden“ klicken oder unter weitere Speicheroptionen eine lokale Backup-Datei laden.
-                </div>
-              </div>
-              <div style={{ fontWeight: 1000, color: colors.muted }}>{onlineBackups.length} / 20</div>
-            </div>
-            {onlineBackups.length > 0 ? (
-              <div style={{ display: "grid", gap: 8 }}>
-                {onlineBackups.map((backup, index) => {
-                  const isSelected = backup.id === selectedOnlineBackupId;
-                  return (
-                    <div
-                      key={backup.id}
-                      onClick={() => setSelectedOnlineBackupId(backup.id)}
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "minmax(0, 1fr) auto",
-                        gap: 12,
-                        alignItems: "center",
-                        border: `1px solid ${isSelected ? colors.blueBorder : colors.cardBorder}`,
-                        borderRadius: 14,
-                        padding: 12,
-                        background: isSelected ? "#eff6ff" : colors.cardBg,
-                        boxShadow: isSelected ? "0 8px 20px rgba(37, 99, 235, 0.10)" : "none",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
-                          <span style={{ fontWeight: 1000, color: colors.title }}>#{index + 1} · {backup.label}</span>
-                          <span style={{ fontSize: 13, fontWeight: 900, color: colors.muted }}>{formatDateTime(backup.createdAt)}</span>
-                        </div>
-                        <div style={{ marginTop: 5, display: "flex", gap: 10, flexWrap: "wrap", color: colors.muted, fontSize: 13, fontWeight: 800 }}>
-                          <span>{backup.riderCount ?? "?"} Teilnehmer</span>
-                          <span>{backup.eventCount ?? "?"} Rennen/Rennserien</span>
-                          <span>App {backup.appVersion || "-"}</span>
-                          <span>{formatPayloadSize(backup.payloadSize)}</span>
-                        </div>
-                      </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedOnlineBackupId(backup.id);
-                          loadSelectedOnlineBackup(backup.id);
-                        }}
-                        disabled={!isFirebaseSignedIn}
-                        style={{ ...(!isFirebaseSignedIn ? compactDisabledButtonStyle : compactHomeButtonStyle), minHeight: 38, display: "inline-flex", alignItems: "center", justifyContent: "center", whiteSpace: "nowrap" }}
-                      >
-                        Laden
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div style={{ color: colors.muted, fontSize: 13, fontWeight: 800, border: `1px dashed ${colors.cardBorderStrong}`, borderRadius: 14, padding: 14, background: colors.cardBg }}>
-                Noch keine Online-Backups angezeigt. Öffne weitere Speicheroptionen und prüfe den Status oder erstelle ein neues Backup.
-              </div>
-            )}
-          </div>
-
-          {(backupMessage || onlineStorageMessage) && (
-            <div style={{ marginTop: 10, color: colors.muted, display: "grid", gap: 4, padding: "10px 12px", borderRadius: 12, background: colors.cardSoftBg, border: `1px solid ${colors.cardBorder}` }}>
-              {backupMessage && <div>{backupMessage}</div>}
-              {onlineStorageMessage && <div>{onlineStorageMessage}</div>}
-            </div>
-          )}
-          {!isOnlineStorageConfigured() && (
-            <div style={{ marginTop: 8, color: "#92400e", background: colors.warningBg, border: `1px solid ${colors.warningBorder}`, borderRadius: 10, padding: "8px 10px", fontSize: 13, fontWeight: 900 }}>
-              Firebase ist vorbereitet, aber noch nicht vollständig konfiguriert. Prüfe die Vercel Environment Variables.
-            </div>
-          )}
+          <button type="button" onClick={() => setShowSaveDialog(true)} style={{ ...basePanelStyle, minHeight: 120, textAlign: "left", cursor: "pointer", fontFamily: "inherit", background: colors.blueBtn, borderColor: colors.blueBtn, color: "#fff" }}>
+            <span style={{ ...sectionTitleStyle, display: "block", color: "#fff" }}>Jetzt speichern</span>
+            <span style={{ display: "block", marginTop: 6, fontSize: 14, fontWeight: 700 }}>Online, mit Rennen, Datum und Bemerkungen</span>
+          </button>
         </div>
+        {saveMessages}
 
         <div style={{ ...basePanelStyle }}>
           <h2 style={sectionTitleStyle}>Aktive Rennen / Rennserien</h2>
@@ -9458,7 +9350,7 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
               <span style={getStatusBadgeStyle(hasUnsavedChanges ? "Warnung" : "OK")}>{hasUnsavedChanges ? "Ungesicherte Änderungen" : "Keine offenen Änderungen"}</span>
             </div>
           </div>
-          <button onClick={async () => { if (currentEventId && initialLoaded && hasUnsavedChanges) { const saved = await saveOnlineFullAppState(); if (!saved) return; } setAppShellView("events"); }} style={{ ...secondaryButtonStyle, minHeight: 46 }}>Zur Startseite</button>
+          <button onClick={async () => { await saveBeforeLeavingRace(); setAppShellView("events"); }} style={{ ...secondaryButtonStyle, minHeight: 46 }}>Zur Startseite</button>
         </div>
 
         <div style={{ ...basePanelStyle, marginBottom: 14 }}>
@@ -10518,13 +10410,13 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
                 <button type="button" onClick={() => setViewMode("dashboard")} style={barButtonStyle}>Home</button>
                 <button
                   type="button"
-                  onClick={saveOnlineFullAppState}
+                  onClick={() => setShowSaveDialog(true)}
                   disabled={!isFirebaseSignedIn}
-                  title={!isFirebaseSignedIn ? "Bitte zuerst auf der Startseite anmelden" : saveNeeded ? "Änderungen vorhanden – online speichern" : "Aktueller Stand ist online gespeichert"}
+                  title={!isFirebaseSignedIn ? "Bitte zuerst auf der Startseite anmelden" : saveNeeded ? "Änderungen werden automatisch online gespeichert. Tippen für einen Speicherstand mit Angaben." : "Aktueller Stand ist online gespeichert. Tippen für einen Speicherstand mit Angaben."}
                   style={{ ...barButtonStyle, display: "inline-flex", alignItems: "center", gap: 8, opacity: isFirebaseSignedIn ? 1 : 0.5 }}
                 >
                   <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: "50%", background: !isFirebaseSignedIn ? "#98a2b3" : saveNeeded ? "#f79009" : "#12b76a" }} />
-                  {saveNeeded ? "Speichern" : "Gespeichert"}
+                  Speichern
                 </button>
                 <nav aria-label="Rennablauf" style={{ flex: "1 1 320px", display: "flex", justifyContent: "center", gap: 6, flexWrap: "wrap" }}>
                   {steps.map((step, index) => (
@@ -10861,8 +10753,8 @@ Achtung: Die aktuellen lokalen Daten auf diesem Gerät werden vollständig über
             >
               Teilnehmer nachträglich hinzufügen
             </button>
-            <button type="button" onClick={createNamedOnlineBackup} style={compactPrimaryButtonStyle}>
-              Backup erstellen
+            <button type="button" onClick={() => setShowSaveDialog(true)} style={compactPrimaryButtonStyle}>
+              Speicherstand speichern
             </button>
             <button type="button" onClick={resetHeats} disabled={raceClosed} style={raceClosed ? compactDisabledButtonStyle : actionDangerButtonStyle}>
               Race zurücksetzen

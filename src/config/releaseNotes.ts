@@ -8,6 +8,18 @@ export type ReleaseNote = {
 
 export const APP_RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "v1.14.0",
+    date: "2026-12-24",
+    title: "Speicherstände online speichern und laden (Testumgebung)",
+    items: [
+      "Neue Kachel «Speicherstände» auf der Startseite mit allen manuellen und automatischen Ständen",
+      "Beim manuellen Speichern lassen sich Rennen, Race, Datum und Bemerkungen angeben",
+      "Automatisches Online-Speichern im Hintergrund bei Änderungen, ohne Internet folgt der nächste Versuch automatisch",
+      "Beim Laden wahlweise nur ein Rennen oder alles ersetzen, der jetzige Stand wird vorher gesichert",
+      "Sicherungen vor Löschen und Zurücksetzen liegen online statt als Download, nur ohne Verbindung als Datei",
+    ],
+  },
+  {
     version: "v1.13.2",
     date: "2026-12-24",
     title: "Testrennen mit Dummy-Fahrern (Testumgebung)",

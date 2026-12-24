@@ -18,6 +18,10 @@ Die Testumgebung startet mit eigenen, leeren Daten. Ein Testrennen erstellen (au
 
 Die Auswahl wechselt zwischen zwei eigenständigen Bereitstellungen. Die Datenumgebung wird beim Build festgelegt; URL-Parameter können sie nicht umschalten. Preview-Builds sind immer Tests. Lokal ist Test der sichere Standard; `BMX_APP_ENVIRONMENT=production npm run build` prüft einen Produktionsbuild. Vercel Production setzt automatisch die richtige Umgebung.
 
+## Speicherstände
+
+Manuelle und automatische Speicherstände liegen online unter `onlineBackups` im Dokument der jeweiligen Umgebung. Stände der Testumgebung erscheinen nicht in der richtigen Version und umgekehrt. Bei Änderungen speichert die App jede Minute automatisch und legt höchstens alle 10 Minuten einen automatischen Speicherstand an. Die Firestore-Regeln decken diese Pfade bereits ab.
+
 ## Freigabe
 
 Neue Designs und Funktionen kommen auf den Branch `test-environment`. Vercel aktualisiert dessen feste Testadresse. Nach Michels ausdrücklicher Freigabe wird der geprüfte Code in `main` übernommen. Erst dessen Produktionsbereitstellung aktualisiert die richtige Version. Testdaten werden dabei nicht übernommen. Ein Klick auf „Richtige Version“ veröffentlicht nichts.
